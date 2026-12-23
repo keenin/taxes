@@ -1,7 +1,7 @@
 'use strict';
 
 const state = {
-  version: '0.1.0',
+  version: '0.1.1',
   year: 2026,
   mode: 'ytd',
   textSize: 'large',
@@ -326,7 +326,7 @@ function showPreview(paycheck, preview, parsed, warnings) {
     paycheck.adviceNumber ? `Advice # ${paycheck.adviceNumber}` : null,
     `Fed Taxable ${formatCents(paycheck.fedTaxableCents)}`,
     `Fed Withheld ${formatCents(paycheck.fedWithheldCents)}`,
-    paycheck.grossCents ? `Gross ${formatCents(paycheck.grossCents)}` : null,
+    paycheck.grossCents || paycheck.grossCents === 0 ? `Gross ${formatCents(paycheck.grossCents)}` : null,
     `Smoothing rate ${formatRate(preview.smoothingRate)}`,
   ].filter(Boolean);
   $('parsed-preview').innerHTML = bits.map((b) => `<div>${escapeHtml(b)}</div>`).join('');
@@ -366,13 +366,24 @@ async function previewManual(event) {
   }
 }
 
+function isPdfFile(file) {
+  const name = String(file && file.name ? file.name : '').toLowerCase();
+  const type = String(file && file.type ? file.type : '').toLowerCase();
+  return name.endsWith('.pdf') || type === 'application/pdf';
+}
+
 async function parsePdf(file) {
   showBanner('');
+  if (!file) throw new Error('Please choose a PDF pay stub.');
+  if (!isPdfFile(file)) throw new Error('Please choose a PDF pay stub.');
+  if (file.size > 10 * 1024 * 1024) throw new Error('PDF is larger than 10 MB.');
+  announce('Parsing pay stub…');
   const body = new FormData();
   body.append('file', file);
   body.append('year', String(state.year));
   const result = await api(`/api/paystubs/parse?year=${state.year}`, { method: 'POST', body });
   showPreview(result.paycheck, result.preview, result.parsed, result.warnings);
+  announce('Pay stub parsed');
 }
 
 async function savePaycheck(event) {
@@ -383,7 +394,8 @@ async function savePaycheck(event) {
       ...state.pendingPaycheck,
       savedCents: parseMoneyToCents($('saved-amount').value),
     };
-    await api(`/api/years/${state.year}/paychecks`, {
+    const saveYear = Number(payload.year || state.year);
+    await api(`/api/years/${saveYear}/paychecks`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -392,6 +404,14 @@ async function savePaycheck(event) {
     $('preview-panel').hidden = true;
     $('manual-form').reset();
     announce('Paycheck saved');
+    if (saveYear !== state.year) {
+      state.year = saveYear;
+      await api('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ selectedYear: saveYear }),
+      });
+    }
     await refresh();
   } catch (err) {
     showBanner(err.message);
@@ -534,12 +554,12 @@ function bind() {
   const dropzone = $('dropzone');
   $('pdf-input').addEventListener('change', async (event) => {
     const file = event.target.files && event.target.files[0];
-    if (file) {
-      try {
-        await parsePdf(file);
-      } catch (err) {
-        showBanner(err.message);
-      }
+    try {
+      if (file) await parsePdf(file);
+    } catch (err) {
+      showBanner(err.message);
+    } finally {
+      event.target.value = '';
     }
   });
   ['dragenter', 'dragover'].forEach((name) => {

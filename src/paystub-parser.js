@@ -1,8 +1,30 @@
 'use strict';
 
-const { parseMoneyToCents, toSafeNumber } = require('./money');
+const { parseMoneyToCents, toSafeNumber, formatCents } = require('./money');
 
-const MONEY_RE = /\(?-?\$?\d{1,3}(?:,\d{3})*(?:\.\d{2})\)?|\(?-?\$?\d+\.\d{2}\)?|\.\d{2}/g;
+// Require exactly two decimal places so rates like 75.000000 and hours like 72.0
+// are not treated as money. Allow leading-dot amounts such as .00 and .50.
+const MONEY_RE = /\(?-?\$?(?:\d{1,3}(?:,\d{3})+|\d+)?\.\d{2}(?!\d)\)?/g;
+
+const TAX_LINE_LABELS = [
+  'Fed Medicare',
+  'Fed Addl Med',
+  'Fed Withholdng',
+  'Fed Withholding',
+  'Fed Social Sec',
+  'WA WA INDUSTRIAL',
+  'WA INDUSTRIAL',
+  'WA FLI/EE',
+  'WA MLI/EE',
+];
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function splitLines(text) {
+  return String(text).split(/\f|\r?\n/);
+}
 
 function normalizeDate(value) {
   if (!value) return null;
@@ -19,16 +41,27 @@ function normalizeDate(value) {
 }
 
 function extractHeaderValue(text, labels) {
-  for (const label of labels) {
-    const re = new RegExp(`${label}\\s*[:#]?\\s*([^\\n]+)`, 'i');
-    const match = text.match(re);
-    if (match) return match[1].trim().split(/\s{2,}/)[0].trim();
+  const pages = String(text).split('\f');
+  const sources = pages[0] ? [pages[0], text] : [text];
+  for (const source of sources) {
+    for (const label of labels) {
+      const re = new RegExp(`${escapeRegExp(label)}\\s*[:#]?\\s*([^\\n\\f]+)`, 'i');
+      const match = source.match(re);
+      if (!match) continue;
+      const rest = match[1].trim();
+      if (/date/i.test(label)) {
+        const date = rest.match(/\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{4}-\d{2}-\d{2}/);
+        if (date) return date[0];
+      }
+      const first = rest.split(/\s{2,}/)[0].trim();
+      if (first) return first;
+    }
   }
   return null;
 }
 
 function moneyTokens(line) {
-  return line.match(MONEY_RE) || [];
+  return String(line).match(MONEY_RE) || [];
 }
 
 function centsOrZero(token) {
@@ -36,21 +69,86 @@ function centsOrZero(token) {
   return toSafeNumber(parseMoneyToCents(token));
 }
 
+function amountsFromTokens(tokens) {
+  if (!tokens.length) return null;
+  const current = centsOrZero(tokens.length > 1 ? tokens[tokens.length - 2] : tokens[0]);
+  const ytd = centsOrZero(tokens[tokens.length - 1]);
+  return { current, ytd };
+}
+
+function splitEarningsAndTaxes(line) {
+  const lower = line.toLowerCase();
+  let cut = -1;
+  for (const label of TAX_LINE_LABELS) {
+    const idx = lower.indexOf(label.toLowerCase());
+    if (idx !== -1 && (cut === -1 || idx < cut)) cut = idx;
+  }
+  if (cut === -1) return { left: line, right: '', sideBySide: false };
+  return { left: line.slice(0, cut), right: line.slice(cut), sideBySide: true };
+}
+
 function findLabeledAmounts(text, labels) {
-  const lines = text.split(/\r?\n/);
+  const lines = splitLines(text);
   for (const line of lines) {
     for (const label of labels) {
       const idx = line.toLowerCase().indexOf(label.toLowerCase());
       if (idx === -1) continue;
       const after = line.slice(idx + label.length);
-      const tokens = moneyTokens(after);
-      if (tokens.length === 0) continue;
-      const current = centsOrZero(tokens.length > 1 ? tokens[tokens.length - 2] : tokens[0]);
-      const ytd = centsOrZero(tokens[tokens.length - 1]);
-      return { current, ytd, line };
+      const parsed = amountsFromTokens(moneyTokens(after));
+      if (!parsed) continue;
+      return { ...parsed, line };
     }
   }
   return { current: 0, ytd: 0, line: null };
+}
+
+function findEarningsAmounts(text, labels) {
+  const lines = splitLines(text);
+  for (const line of lines) {
+    const { left, sideBySide } = splitEarningsAndTaxes(line);
+    for (const label of labels) {
+      const idx = left.toLowerCase().indexOf(label.toLowerCase());
+      if (idx === -1) continue;
+      const tokens = moneyTokens(left.slice(idx + label.length));
+      if (!tokens.length) continue;
+      if (sideBySide) {
+        const current = centsOrZero(tokens[tokens.length - 1]);
+        return { current, ytd: current, line };
+      }
+      const parsed = amountsFromTokens(tokens);
+      return { ...parsed, line };
+    }
+  }
+  return { current: 0, ytd: 0, line: null };
+}
+
+function parseSummaryBlock(text) {
+  const lines = splitLines(text);
+  for (let i = 0; i < lines.length; i += 1) {
+    const header = lines[i];
+    if (!/TOTAL GROSS/i.test(header) || !/NET PAY/i.test(header)) continue;
+    let currentTokens = null;
+    let ytdTokens = null;
+    for (let j = i + 1; j < Math.min(i + 8, lines.length); j += 1) {
+      const line = lines[j];
+      const tokens = moneyTokens(line);
+      if (!currentTokens && /^\s*Current\b/i.test(line) && tokens.length >= 5) {
+        currentTokens = tokens;
+      } else if (!ytdTokens && /^\s*YTD\b/i.test(line) && tokens.length >= 5) {
+        ytdTokens = tokens;
+      }
+    }
+    if (currentTokens && ytdTokens) {
+      return {
+        totalGross: { current: centsOrZero(currentTokens[0]), ytd: centsOrZero(ytdTokens[0]) },
+        fedTaxable: { current: centsOrZero(currentTokens[1]), ytd: centsOrZero(ytdTokens[1]) },
+        totalTaxes: { current: centsOrZero(currentTokens[2]), ytd: centsOrZero(ytdTokens[2]) },
+        totalDeductions: { current: centsOrZero(currentTokens[3]), ytd: centsOrZero(ytdTokens[3]) },
+        netPay: { current: centsOrZero(currentTokens[4]), ytd: centsOrZero(ytdTokens[4]) },
+      };
+    }
+  }
+  return null;
 }
 
 function parsePaystubText(text) {
@@ -62,11 +160,12 @@ function parsePaystubText(text) {
   const payEndRaw = extractHeaderValue(text, ['Pay End Date', 'Pay End']);
   const adviceNumber = extractHeaderValue(text, ['Advice #', 'Advice Number', 'Advice No']);
 
-  const totalGross = findLabeledAmounts(text, ['TOTAL GROSS']);
-  const fedTaxable = findLabeledAmounts(text, ['FED TAXABLE GROSS']);
-  const totalTaxes = findLabeledAmounts(text, ['TOTAL TAXES']);
-  const totalDeductions = findLabeledAmounts(text, ['TOTAL DEDUCTIONS']);
-  const netPay = findLabeledAmounts(text, ['NET PAY']);
+  const summary = parseSummaryBlock(text);
+  const totalGross = summary ? summary.totalGross : findLabeledAmounts(text, ['TOTAL GROSS']);
+  const fedTaxable = summary ? summary.fedTaxable : findLabeledAmounts(text, ['FED TAXABLE GROSS']);
+  const totalTaxes = summary ? summary.totalTaxes : findLabeledAmounts(text, ['TOTAL TAXES']);
+  const totalDeductions = summary ? summary.totalDeductions : findLabeledAmounts(text, ['TOTAL DEDUCTIONS']);
+  const netPay = summary ? summary.netPay : findLabeledAmounts(text, ['NET PAY']);
   const fedWithholding = findLabeledAmounts(text, ['Fed Withholdng', 'Fed Withholding']);
   const fedSocialSec = findLabeledAmounts(text, ['Fed Social Sec']);
   const fedMedicare = findLabeledAmounts(text, ['Fed Medicare']);
@@ -74,10 +173,10 @@ function parsePaystubText(text) {
   const waFli = findLabeledAmounts(text, ['WA FLI/EE']);
   const waMli = findLabeledAmounts(text, ['WA MLI/EE']);
   const waIndustrial = findLabeledAmounts(text, ['WA WA INDUSTRIAL', 'WA INDUSTRIAL']);
-  const overtime = findLabeledAmounts(text, ['Overtime']);
-  const doubleTime = findLabeledAmounts(text, ['Double Time']);
+  const overtime = findEarningsAmounts(text, ['Overtime']);
+  const doubleTime = findEarningsAmounts(text, ['Double Time']);
 
-  return {
+  const parsed = {
     header: {
       adviceDate: normalizeDate(adviceDateRaw),
       payBeginDate: normalizeDate(payBeginRaw),
@@ -117,6 +216,14 @@ function parsePaystubText(text) {
       doubleTimeCents: doubleTime.ytd,
     },
   };
+
+  if (!parsed.header.adviceDate) {
+    throw new Error('Could not read Advice Date from this pay stub.');
+  }
+  if (!parsed.current.totalGrossCents && !parsed.current.fedTaxableGrossCents) {
+    throw new Error('Could not read TOTAL GROSS or FED TAXABLE GROSS from this pay stub.');
+  }
+  return parsed;
 }
 
 function ytdCrossCheck(existingPaychecks, parsed) {
@@ -136,7 +243,7 @@ function ytdCrossCheck(existingPaychecks, parsed) {
       ytd: parsed.ytd.fedTaxableGrossCents,
     },
     {
-      label: 'Fed Withholdng',
+      label: 'Fed Withholding',
       existing: sum('fedWithheldCents'),
       current: parsed.current.fedWithholdingCents,
       ytd: parsed.ytd.fedWithholdingCents,
@@ -153,8 +260,8 @@ function ytdCrossCheck(existingPaychecks, parsed) {
         combinedCents: combined,
         stubYtdCents: check.ytd,
         message: skipped
-          ? `${check.label}: logged paychecks plus this stub equal ${combined} cents, but the stub YTD is ${check.ytd} cents. A paycheck may have been skipped.`
-          : `${check.label}: logged paychecks plus this stub equal ${combined} cents, but the stub YTD is ${check.ytd} cents. Totals do not match.`,
+          ? `${check.label}: logged paychecks plus this stub equal $${formatCents(combined)}, but the stub YTD is $${formatCents(check.ytd)}. A paycheck may have been skipped.`
+          : `${check.label}: logged paychecks plus this stub equal $${formatCents(combined)}, but the stub YTD is $${formatCents(check.ytd)}. Totals do not match.`,
       });
     }
   }

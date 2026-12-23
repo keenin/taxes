@@ -30,7 +30,7 @@ describe('HTTP API', () => {
     const res = await fetch(`${base}/health`);
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.deepEqual(body, { status: 'ok', version: '0.1.0' });
+    assert.deepEqual(body, { status: 'ok', version: '0.1.1' });
   });
 
   it('serves the main page', async () => {
@@ -38,7 +38,8 @@ describe('HTTP API', () => {
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.match(html, /Drop Pay Stub PDF/);
-    assert.match(html, /Version 0.1.0/);
+    assert.match(html, /Version 0.1.1/);
+    assert.match(html, /accept="\.pdf,application\/pdf"/);
   });
 
   it('saves a manual paycheck and returns a year picture', async () => {
@@ -89,5 +90,63 @@ describe('HTTP API', () => {
     const year = await fetch(`${base}/api/years/2026?mode=ytd`);
     const bundle = await year.json();
     assert.equal(bundle.paychecks.length, 1);
+  });
+
+  it('parses a side-by-side Boeing PDF from multipart and raw uploads', async () => {
+    const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic-boeing-peoplesoft.txt'), 'utf8');
+    const pdf = buildSimplePdf(`${fixture}\fADDENDUM\nAdvice Date: 11/26/2026\nAdvice #: 123456789\n`);
+
+    const form = new FormData();
+    form.append('file', new Blob([pdf], { type: 'application/pdf' }), 'stub.pdf');
+    form.append('year', '2026');
+    const multipart = await fetch(`${base}/api/paystubs/parse?year=2026`, { method: 'POST', body: form });
+    assert.equal(multipart.status, 200);
+    const multipartBody = await multipart.json();
+    assert.equal(multipartBody.parsed.header.adviceNumber, '123456789');
+    assert.equal(multipartBody.paycheck.fedTaxableCents, 551800);
+    assert.equal(multipartBody.paycheck.fedWithheldCents, 0);
+    assert.equal(multipartBody.paycheck.grossCents, 603800);
+    assert.equal(multipartBody.paycheck.overtimeCents, 45000);
+    assert.equal(multipartBody.paycheck.doubleTimeCents, 40000);
+    assert.equal(multipartBody.year, 2026);
+
+    const raw = await fetch(`${base}/api/paystubs/parse?year=2026`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/pdf' },
+      body: pdf,
+    });
+    assert.equal(raw.status, 200);
+    const rawBody = await raw.json();
+    assert.equal(rawBody.paycheck.fedTaxableCents, 551800);
+    assert.equal(rawBody.paycheck.netPayCents, 487815);
+
+    const year = await fetch(`${base}/api/years/2026?mode=ytd`);
+    const bundle = await year.json();
+    assert.equal(bundle.paychecks.length, 1);
+  });
+
+  it('returns a visible JSON error when the upload is not a PDF', async () => {
+    const res = await fetch(`${base}/api/paystubs/parse?year=2026`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/pdf' },
+      body: Buffer.from('this is not a pdf'),
+    });
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.match(body.error, /not a PDF/i);
+  });
+
+  it('warns when the stub advice year differs from the selected year', async () => {
+    const fixture = fs.readFileSync(path.join(__dirname, 'fixtures', 'synthetic-boeing-peoplesoft.txt'), 'utf8');
+    const pdf = buildSimplePdf(fixture);
+    const form = new FormData();
+    form.append('file', new Blob([pdf], { type: 'application/pdf' }), 'stub.pdf');
+    form.append('year', '2027');
+    const res = await fetch(`${base}/api/paystubs/parse?year=2027`, { method: 'POST', body: form });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.year, 2026);
+    assert.equal(body.paycheck.year, 2026);
+    assert.ok(body.warnings.some((warning) => /tax year 2026/.test(warning.message)));
   });
 });

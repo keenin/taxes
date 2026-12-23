@@ -41,6 +41,6 @@ If a year is added before its JSON file exists, the app clones the latest availa
 
 Set `HOST`, `PORT`, and `DATA_DIR` in the unit file. Schema migrations are additive and run on startup; they never wipe the SQLite database.
 
-Pay-stub parsing runs `pdftotext -layout - -` with the uploaded PDF on stdin. If stdin parsing fails, temporary files are written under `DATA_DIR/tmp` and removed in `finally`, so the app can run with systemd `ProtectSystem=strict` when only `DATA_DIR` is writable (`ReadWritePaths=/var/lib/taxes`).
+Pay-stub parsing writes the uploaded PDF to a temporary file under `DATA_DIR/tmp`, runs `pdftotext -layout`, and removes the temp directory in `finally`. Stdin extraction (`pdftotext -layout - -`) is the fallback if the temp file cannot be used. Temporary files stay under `DATA_DIR` so the app can run with systemd `ProtectSystem=strict` when only `DATA_DIR` is writable (`ReadWritePaths=/var/lib/taxes`). `POST /api/paystubs/parse` accepts multipart form uploads and raw `application/pdf` bodies up to 10 MB.
 
 There are no native npm build dependencies. SQLite comes from Node 22's built-in `node:sqlite`.
