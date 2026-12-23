@@ -11,14 +11,17 @@ const {
   computeYearPicture,
   serializePicture,
   previewPaycheckSetAside,
+  qualifiedOvertimePremium,
 } = require('./src/tax-engine');
 const { parsePaystubText, ytdCrossCheck } = require('./src/paystub-parser');
+const { preparePaystubBatch } = require('./src/paystub-batch');
 const { pdfToText } = require('./src/pdf');
 const { importSpreadsheetRows } = require('./src/spreadsheetml');
 const { parseMoneyToCents, parsePercentToRate, toSafeNumber } = require('./src/money');
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const MAX_BODY = 12 * 1024 * 1024;
+const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -166,13 +169,25 @@ function paycheckFromBody(body) {
   };
 }
 
-function previewSetAside(db, year, paycheck) {
+function displayOtPremiumCents(paycheck) {
+  if ((paycheck.otPremiumCents || 0) > 0) return paycheck.otPremiumCents;
+  return toSafeNumber(
+    qualifiedOvertimePremium(paycheck.overtimeCents || 0, paycheck.doubleTimeCents || 0, null)
+  );
+}
+
+function previewSetAside(db, year, paycheck, extraPaychecks = []) {
   const bundle = dbApi.loadYearBundle(db, year);
   const { config } = resolveTaxYearConfig(year);
+  const priorPaychecks = [...bundle.paychecks, ...extraPaychecks];
   const without = computeYearPicture({
     config,
     mode: 'ytd',
-    ...bundle,
+    yearSettings: bundle.yearSettings,
+    paychecks: priorPaychecks,
+    deductions: bundle.deductions,
+    otherItems: bundle.otherItems,
+    quarterly: bundle.quarterly,
     asOfDate: todayIso(),
   });
   const hypothetical = {
@@ -185,7 +200,7 @@ function previewSetAside(db, year, paycheck) {
     config,
     mode: 'ytd',
     yearSettings: bundle.yearSettings,
-    paychecks: [...bundle.paychecks, hypothetical],
+    paychecks: [...priorPaychecks, hypothetical],
     deductions: bundle.deductions,
     otherItems: bundle.otherItems,
     quarterly: bundle.quarterly,
@@ -492,67 +507,143 @@ async function handleApi(db, req, res, url, dataDir) {
     const contentType = req.headers['content-type'] || '';
     const raw = await readBody(req);
     let pdfBuffer;
-    let year = Number(url.searchParams.get('year') || dbApi.getSetting(db, 'selected_year', '2026'));
-    if (contentType.includes('multipart/form-data')) {
-      const parts = parseMultipart(raw, contentType);
-      const file = parts.find((p) => p.filename || p.name === 'file' || p.name === 'pdf');
-      const yearPart = parts.find((p) => p.name === 'year');
-      if (yearPart) year = Number(yearPart.body.toString('utf8'));
-      if (!file) {
+    const selectedYear = Number(dbApi.getSetting(db, 'selected_year', '2026'));
+    let requestedYear = Number(url.searchParams.get('year') || selectedYear);
+    try {
+      if (contentType.includes('multipart/form-data')) {
+        const parts = parseMultipart(raw, contentType);
+        const file = parts.find((p) => p.filename || p.name === 'file' || p.name === 'pdf');
+        const yearPart = parts.find((p) => p.name === 'year');
+        if (yearPart) requestedYear = Number(yearPart.body.toString('utf8'));
+        if (!file) {
+          sendJson(res, 400, { error: 'PDF file is required' });
+          return;
+        }
+        pdfBuffer = file.body;
+      } else {
+        pdfBuffer = raw;
+      }
+      if (!pdfBuffer || pdfBuffer.length < 5) {
         sendJson(res, 400, { error: 'PDF file is required' });
         return;
       }
-      pdfBuffer = file.body;
-    } else {
-      pdfBuffer = raw;
+      if (pdfBuffer.length > MAX_PDF_BYTES) {
+        sendJson(res, 413, { error: 'PDF file is larger than 10 MB' });
+        return;
+      }
+      if (!Number.isInteger(requestedYear) || requestedYear < 2000 || requestedYear > 2100) {
+        requestedYear = selectedYear;
+      }
+      const text = await pdfToText(pdfBuffer, { dataDir });
+      const parsed = parsePaystubText(text);
+      const adviceYear = parsed.header.adviceDate
+        ? Number(String(parsed.header.adviceDate).slice(0, 4))
+        : requestedYear;
+      const year =
+        Number.isInteger(adviceYear) && adviceYear >= 2000 && adviceYear <= 2100
+          ? adviceYear
+          : requestedYear;
+      if (!dbApi.getTaxYear(db, year)) dbApi.createTaxYear(db, year);
+      const existing = dbApi.listPaychecks(db, year);
+      const duplicate = parsed.header.adviceNumber
+        ? dbApi.findPaycheckByAdvice(db, year, parsed.header.adviceNumber)
+        : null;
+      const warnings = ytdCrossCheck(existing, parsed);
+      if (year !== requestedYear) {
+        warnings.unshift({
+          field: 'Advice Date',
+          message: `This stub is dated ${parsed.header.adviceDate}, which belongs in tax year ${year}, not the selected year ${requestedYear}.`,
+        });
+      }
+      if (duplicate) {
+        warnings.unshift({
+          field: 'Advice #',
+          message: `Advice # ${parsed.header.adviceNumber} is already saved in ${year}.`,
+        });
+      }
+      const paycheck = {
+        year,
+        adviceNumber: parsed.header.adviceNumber,
+        adviceDate: parsed.header.adviceDate,
+        payBegin: parsed.header.payBeginDate,
+        payEnd: parsed.header.payEndDate,
+        grossCents: parsed.current.totalGrossCents,
+        fedTaxableCents: parsed.current.fedTaxableGrossCents,
+        fedWithheldCents: parsed.current.fedWithholdingCents,
+        fedSocialSecCents: parsed.current.fedSocialSecCents,
+        fedMedicareCents: parsed.current.fedMedicareCents,
+        fedAddlMedCents: parsed.current.fedAddlMedCents,
+        waFliEeCents: parsed.current.waFliEeCents,
+        waMliEeCents: parsed.current.waMliEeCents,
+        waIndustrialCents: parsed.current.waIndustrialCents,
+        overtimeCents: parsed.current.overtimeCents,
+        doubleTimeCents: parsed.current.doubleTimeCents,
+        otPremiumCents: 0,
+        totalTaxesCents: parsed.current.totalTaxesCents,
+        totalDeductionsCents: parsed.current.totalDeductionsCents,
+        netPayCents: parsed.current.netPayCents,
+      };
+      const preview = previewSetAside(db, year, paycheck);
+      sendJson(res, 200, {
+        parsed,
+        paycheck: { ...paycheck, displayOtPremiumCents: displayOtPremiumCents(paycheck) },
+        year,
+        duplicateAdvice: Boolean(duplicate),
+        warnings,
+        preview,
+        textPreview: text.slice(0, 4000),
+      });
+    } catch (err) {
+      sendJson(res, err.status || 400, { error: err.message || 'Could not parse this pay stub PDF.' });
     }
-    if (!pdfBuffer || pdfBuffer.length < 5) {
-      sendJson(res, 400, { error: 'PDF file is required' });
+    return;
+  }
+
+  if (method === 'POST' && pathname === '/api/paystubs/batch-preview') {
+    const body = parseJsonBody(await readBody(req));
+    const items = Array.isArray(body.items) ? body.items : [];
+    if (!items.length) {
+      sendJson(res, 400, { error: 'At least one parsed pay stub is required' });
       return;
     }
-    const text = await pdfToText(pdfBuffer, { dataDir });
-    const parsed = parsePaystubText(text);
-    if (!dbApi.getTaxYear(db, year)) dbApi.createTaxYear(db, year);
-    const existing = dbApi.listPaychecks(db, year);
-    const duplicate = parsed.header.adviceNumber
-      ? dbApi.findPaycheckByAdvice(db, year, parsed.header.adviceNumber)
-      : null;
-    const warnings = ytdCrossCheck(existing, parsed);
-    if (duplicate) {
-      warnings.unshift({
-        field: 'Advice #',
-        message: `Advice # ${parsed.header.adviceNumber} is already saved in ${year}.`,
-      });
+    const years = new Set();
+    for (const item of items) {
+      const year = Number((item.paycheck && item.paycheck.year) || item.year || body.year);
+      if (Number.isInteger(year)) years.add(year);
     }
-    const paycheck = {
-      adviceNumber: parsed.header.adviceNumber,
-      adviceDate: parsed.header.adviceDate,
-      payBegin: parsed.header.payBeginDate,
-      payEnd: parsed.header.payEndDate,
-      grossCents: parsed.current.totalGrossCents,
-      fedTaxableCents: parsed.current.fedTaxableGrossCents,
-      fedWithheldCents: parsed.current.fedWithholdingCents,
-      fedSocialSecCents: parsed.current.fedSocialSecCents,
-      fedMedicareCents: parsed.current.fedMedicareCents,
-      fedAddlMedCents: parsed.current.fedAddlMedCents,
-      waFliEeCents: parsed.current.waFliEeCents,
-      waMliEeCents: parsed.current.waMliEeCents,
-      waIndustrialCents: parsed.current.waIndustrialCents,
-      overtimeCents: parsed.current.overtimeCents,
-      doubleTimeCents: parsed.current.doubleTimeCents,
-      otPremiumCents: 0,
-      totalTaxesCents: parsed.current.totalTaxesCents,
-      totalDeductionsCents: parsed.current.totalDeductionsCents,
-      netPayCents: parsed.current.netPayCents,
-    };
-    const preview = previewSetAside(db, year, paycheck);
+    const existingByYear = {};
+    for (const year of years) {
+      if (!dbApi.getTaxYear(db, year)) dbApi.createTaxYear(db, year);
+      existingByYear[year] = dbApi.listPaychecks(db, year);
+    }
+    const prepared = preparePaystubBatch(items, existingByYear);
+    const priorByYear = {};
+    const previewed = prepared.map((item) => {
+      const paycheck = item.paycheck
+        ? { ...item.paycheck, displayOtPremiumCents: displayOtPremiumCents(item.paycheck) }
+        : null;
+      if (!item.include || !paycheck) {
+        return { ...item, paycheck, preview: null };
+      }
+      const year = Number(paycheck.year);
+      if (!priorByYear[year]) priorByYear[year] = [];
+      const preview = previewSetAside(db, year, paycheck, priorByYear[year]);
+      const savedPaycheck = {
+        ...paycheck,
+        id: -1 * (priorByYear[year].length + 1),
+        year,
+        savedCents: preview.recommendedSetAsideCents,
+      };
+      priorByYear[year].push(savedPaycheck);
+      return {
+        ...item,
+        paycheck: { ...paycheck, savedCents: preview.recommendedSetAsideCents },
+        preview,
+      };
+    });
     sendJson(res, 200, {
-      parsed,
-      paycheck,
-      duplicateAdvice: Boolean(duplicate),
-      warnings,
-      preview,
-      textPreview: text.slice(0, 4000),
+      items: previewed,
+      saveCount: previewed.filter((item) => item.include).length,
     });
     return;
   }

@@ -1,0 +1,26 @@
+                         SYNTHETIC EMPLOYER
+                         PAYROLL ADVICE
+
+Advice Date: 01/30/2026
+Pay Begin Date: 01/18/2026
+Pay End Date: 01/31/2026
+Advice #: 100002
+
+Earnings                    Hours      Current         YTD
+Regular                     80.00      4,000.00        8,000.00
+Overtime                     4.00        300.00          600.00
+Double Time                  2.00        200.00          400.00
+TOTAL GROSS                            4,500.00        9,000.00
+FED TAXABLE GROSS                      4,400.00        8,800.00
+
+Taxes                                  Current         YTD
+Fed Withholdng                           620.00        1,240.00
+Fed Social Sec                           279.00          558.00
+Fed Medicare                              65.25          130.50
+Fed Addl Med                               0.00            0.00
+WA FLI/EE                                 10.00           20.00
+WA MLI/EE                                 26.32           52.64
+WA WA INDUSTRIAL                           4.50            9.00
+TOTAL TAXES                            1,005.07        2,010.14
+TOTAL DEDUCTIONS                         200.00          400.00
+NET PAY                                3,294.93        6,589.86

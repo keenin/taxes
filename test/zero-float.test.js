@@ -9,6 +9,7 @@ const ENGINE_FILES = [
   'src/money.js',
   'src/tax-engine.js',
   'src/paystub-parser.js',
+  'src/paystub-batch.js',
   'src/tax-config.js',
 ];
 
