@@ -32,6 +32,7 @@
     <button type="button" class="tab" data-view="paychecks">Paychecks</button>
     <button type="button" class="tab" data-view="quarterly">Quarterly</button>
     <button type="button" class="tab" data-view="deductions">Deductions</button>
+    <button type="button" class="tab" data-view="form1040">1040 Breakdown</button>
     <button type="button" class="tab" data-view="payroll">Payroll Check</button>
   </nav>
 
@@ -305,6 +306,14 @@
       </article>
     </section>
 
+    <section id="view-form1040" class="view" hidden>
+      <article class="card">
+        <h2>1040 Breakdown</h2>
+        <p id="form1040-mode-note" class="hint"></p>
+        <div id="form1040-breakdown" class="form1040"></div>
+      </article>
+    </section>
+
     <section id="view-payroll" class="view" hidden>
       <article class="card">
         <h2>Payroll Check</h2>
@@ -314,7 +323,7 @@
   </main>
 
   <footer class="footer">
-    <span id="footer-version">Version 0.2.2</span>
+    <span id="footer-version">Version 0.3.0</span>
   </footer>
 
   <dialog id="settings-dialog" aria-labelledby="settings-title">
@@ -372,7 +381,7 @@
         <label for="import-xml">SpreadsheetML XML import (.xml)</label>
         <input id="import-xml" type="file" accept=".xml,text/xml,application/xml">
       </div>
-      <p id="settings-version" class="hint">Version 0.2.2</p>
+      <p id="settings-version" class="hint">Version 0.3.0</p>
     </form>
   </dialog>
 

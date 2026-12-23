@@ -1,7 +1,7 @@
 'use strict';
 
 const state = {
-  version: '0.2.2',
+  version: '0.3.0',
   year: 2026,
   mode: 'ytd',
   textSize: 'large',
@@ -280,6 +280,172 @@ function meter(current, cap) {
   return Math.max(0, Math.min(100, pct));
 }
 
+function deductionSourceLabel(source) {
+  return {
+    itemized: 'Schedule A itemized',
+    estimated: 'Estimated deduction',
+    standard: 'Standard deduction',
+  }[source] || source;
+}
+
+function form1040Line(label, amount, extraClass) {
+  return `<div class="form1040-line${extraClass ? ` ${extraClass}` : ''}"><span class="label">${escapeHtml(label)}</span><span class="amount">${escapeHtml(amount)}</span></div>`;
+}
+
+function bracketRangeLabel(slice) {
+  if (slice.upToCents === null || slice.upToCents === undefined) {
+    return `Over ${formatCents(slice.fromCents)}`;
+  }
+  return `${formatCents(slice.fromCents)} – ${formatCents(slice.upToCents)}`;
+}
+
+function renderForm1040() {
+  const picture = state.current.picture;
+  const f = picture.form1040 || {};
+  $('form1040-mode-note').textContent =
+    picture.mode === 'projected'
+      ? 'Showing projected full-year figures.'
+      : 'Showing year-to-date figures.';
+
+  const deductionCards = [
+    ['Schedule A itemized', f.itemizedCents, f.deductionSource === 'itemized'],
+    ['Estimated deduction', f.estimatedDeductionCents, f.deductionSource === 'estimated'],
+    ['Standard deduction', f.standardDeductionCents, f.deductionSource === 'standard'],
+  ]
+    .map(
+      ([label, cents, active]) =>
+        `<div class="compare-item${active ? ' active' : ''}"><strong>${label}</strong><div>${formatCents(cents)}</div></div>`
+    )
+    .join('');
+
+  const bracketRows = (f.bracketSlices || [])
+    .map(
+      (slice) => `<tr>
+        <td>${escapeHtml(bracketRangeLabel(slice))}</td>
+        <td>${formatCents(slice.taxedCents)}</td>
+        <td>${formatRate(slice.rate)}</td>
+        <td>${formatCents(slice.taxCents)}</td>
+      </tr>`
+    )
+    .join('');
+
+  const priorSafeHarbor =
+    f.priorYearSafeHarborCents === null || f.priorYearSafeHarborCents === undefined
+      ? 'Not set'
+      : formatCents(f.priorYearSafeHarborCents);
+  const balanceLabel =
+    (f.overpaidCents || 0) > 0
+      ? `Overpaid ${formatCents(f.overpaidCents)}`
+      : `Remaining taxes owed ${formatCents(f.remainingOwedCents)}`;
+
+  $('form1040-breakdown').innerHTML = `
+    <section class="form1040-section">
+      <h3>Income</h3>
+      <div class="form1040-lines">
+        ${form1040Line('W-2 federal taxable wages', formatCents(f.wagesTaxableCents))}
+        ${form1040Line('Interest (1099-INT)', formatCents(f.interestCents))}
+        ${form1040Line('Other taxable income', formatCents(f.otherIncomeCents))}
+        ${form1040Line('Total income', formatCents(f.totalIncomeCents), 'total')}
+      </div>
+    </section>
+    <section class="form1040-section">
+      <h3>Adjustments and AGI</h3>
+      <div class="form1040-lines">
+        ${form1040Line('Total income', formatCents(f.totalIncomeCents))}
+        ${form1040Line('Above-the-line adjustments', formatCents(f.adjustmentsCents))}
+        ${form1040Line('Adjusted gross income', formatCents(f.agiCents), 'total')}
+      </div>
+    </section>
+    <section class="form1040-section">
+      <h3>Deductions</h3>
+      <div class="form1040-lines">
+        ${form1040Line('Mortgage interest', formatCents(f.mortgageInterestCents))}
+        ${form1040Line('Property tax', formatCents(f.propertyTaxCents))}
+        ${form1040Line('Sales tax used', formatCents(f.salesTaxUsedCents))}
+        ${form1040Line('SALT paid (property + sales)', formatCents(f.saltPaidCents))}
+        ${form1040Line('SALT cap', formatCents(f.saltCapCents))}
+        ${form1040Line('SALT allowed', formatCents(f.saltAllowedCents))}
+        ${form1040Line('Other itemized deductions', formatCents(f.otherItemizedCents))}
+        ${form1040Line('Schedule A itemized total', formatCents(f.itemizedCents), 'total')}
+      </div>
+      <div class="form1040-compare">${deductionCards}</div>
+      <div class="form1040-lines">
+        ${form1040Line(`Deduction used (${deductionSourceLabel(f.deductionSource)})`, formatCents(f.deductionUsedCents), 'total')}
+      </div>
+    </section>
+    <section class="form1040-section">
+      <h3>Schedule 1-A qualified overtime deduction</h3>
+      <div class="form1040-lines">
+        ${form1040Line('FLSA 0.5x overtime premium', formatCents(f.overtimePremiumCents))}
+        ${form1040Line('Statutory cap', formatCents(f.overtimeCapCents))}
+        ${form1040Line('Premium after cap', formatCents(f.overtimeCappedPremiumCents))}
+        ${form1040Line('MAGI', formatCents(f.overtimeMagiCents))}
+        ${form1040Line('Phaseout starts above', formatCents(f.overtimePhaseDownStartCents))}
+        ${form1040Line('MAGI phaseout reduction', formatCents(f.overtimePhaseoutReductionCents))}
+        ${form1040Line('Qualified overtime deduction applied', formatCents(f.overtimeDeductionCents), 'total')}
+      </div>
+    </section>
+    <section class="form1040-section">
+      <h3>Taxable income</h3>
+      <div class="form1040-lines">
+        ${form1040Line('Adjusted gross income', formatCents(f.agiCents))}
+        ${form1040Line('Deduction used', formatCents(f.deductionUsedCents))}
+        ${form1040Line('Qualified overtime deduction', formatCents(f.overtimeDeductionCents))}
+        ${form1040Line('Taxable income (floored at $0)', formatCents(f.taxableIncomeCents), 'total')}
+      </div>
+    </section>
+    <section class="form1040-section">
+      <h3>Bracket-by-bracket tax</h3>
+      <div class="table-wrap">
+        <table id="form1040-brackets">
+          <thead>
+            <tr>
+              <th>Bracket range</th>
+              <th>Dollars taxed</th>
+              <th>Rate</th>
+              <th>Tax</th>
+            </tr>
+          </thead>
+          <tbody>${bracketRows}</tbody>
+          <tfoot>
+            <tr>
+              <th colspan="3" scope="row">Regular federal income tax</th>
+              <td>${formatCents(f.bracketTaxTotalCents)}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </section>
+    <section class="form1040-section">
+      <h3>Other taxes and credits</h3>
+      <div class="form1040-lines">
+        ${form1040Line('Regular federal income tax', formatCents(f.incomeTaxBeforeCreditsCents))}
+        ${form1040Line('Tax credits', formatCents(f.creditsCents))}
+        ${form1040Line('Income tax after credits', formatCents(f.incomeTaxCents))}
+        ${form1040Line('Medicare wages', formatCents(f.medicareWagesCents))}
+        ${form1040Line('Additional Medicare threshold', formatCents(f.additionalMedicareThresholdCents))}
+        ${form1040Line('Medicare wages over threshold', formatCents(f.additionalMedicareWagesOverThresholdCents))}
+        ${form1040Line(`Additional Medicare tax (${formatRate(f.additionalMedicareRate)})`, formatCents(f.additionalMedicareTaxCents))}
+        ${form1040Line('Total federal tax liability', formatCents(f.totalFederalLiabilityCents), 'total')}
+      </div>
+    </section>
+    <section class="form1040-section">
+      <h3>Payments and balance</h3>
+      <div class="form1040-lines">
+        ${form1040Line('Federal withholding', formatCents(f.fedWithheldCents))}
+        ${form1040Line('Federal additional Medicare withheld', formatCents(f.additionalMedicareWithheldCents))}
+        ${form1040Line('Quarterly payments', formatCents(f.quarterlyPaidCents))}
+        ${form1040Line('Total paid', formatCents(f.totalPaidCents), 'total')}
+        ${form1040Line('Balance', balanceLabel, 'total')}
+        ${form1040Line(`${formatRate(f.currentYearSafeHarborRate)} of current-year tax`, formatCents(f.currentYearSafeHarborCents))}
+        ${form1040Line('Prior-year tax', formatCents(f.priorYearTaxCents))}
+        ${form1040Line(`${formatRate(f.priorYearSafeHarborRate)} of prior-year tax`, priorSafeHarbor)}
+        ${form1040Line('Safe-harbor target', formatCents(f.safeHarborTargetCents), 'total')}
+      </div>
+    </section>
+  `;
+}
+
 function renderPayroll() {
   const p = state.current.picture;
   const pfmlWithheld = (p.waFliWithheldCents || 0) + (p.waMliWithheldCents || 0);
@@ -313,6 +479,7 @@ function renderAll() {
   renderPaychecks();
   renderQuarterly();
   renderDeductions();
+  renderForm1040();
   renderPayroll();
 }
 

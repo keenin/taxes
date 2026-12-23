@@ -30,7 +30,7 @@ describe('HTTP API', () => {
     const res = await fetch(`${base}/health`);
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.deepEqual(body, { status: 'ok', version: '0.2.2' });
+    assert.deepEqual(body, { status: 'ok', version: '0.3.0' });
   });
 
   it('serves the main page', async () => {
@@ -38,7 +38,9 @@ describe('HTTP API', () => {
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.match(html, /Drop Pay Stub PDF/);
-    assert.match(html, /Version 0.2.2/);
+    assert.match(html, /Version 0.3.0/);
+    assert.match(html, /1040 Breakdown/);
+    assert.match(html, /id="form1040-breakdown"/);
     assert.match(html, /Total Taxable Income/);
     assert.match(html, /id="gross-taxable-income"/);
     assert.match(html, /id="taxable-after-deductions"/);
@@ -360,5 +362,36 @@ describe('HTTP API', () => {
     const paychecksBody = await listed.json();
     assert.equal(paychecksBody.paychecks.length, 2);
     assert.deepEqual(paychecksBody.totals, ytd.picture.paycheckTotals);
+
+    const ytd1040 = ytd.picture.form1040;
+    assert.equal(ytd1040.totalIncomeCents, 4150000);
+    assert.equal(ytd1040.agiCents, 4150000);
+    assert.equal(ytd1040.taxableIncomeCents, 2340000);
+    assert.equal(ytd1040.overtimeDeductionCents, 150000);
+    const ytdSliceTax = ytd1040.bracketSlices.reduce((sum, slice) => sum + slice.taxCents, 0);
+    assert.equal(ytdSliceTax, ytd1040.bracketTaxTotalCents);
+    assert.equal(ytd1040.bracketTaxTotalCents, ytd1040.incomeTaxBeforeCreditsCents);
+    assert.equal(
+      ytd1040.totalFederalLiabilityCents,
+      ytd1040.incomeTaxCents + ytd1040.additionalMedicareTaxCents
+    );
+    assert.equal(
+      ytd1040.totalPaidCents,
+      ytd1040.fedWithheldCents + ytd1040.additionalMedicareWithheldCents + ytd1040.quarterlyPaidCents
+    );
+
+    const projected1040 = projected.picture.form1040;
+    assert.equal(projected1040.totalIncomeCents, 8200000);
+    assert.equal(projected1040.taxableIncomeCents, 6240000);
+    const projectedSliceTax = projected1040.bracketSlices.reduce(
+      (sum, slice) => sum + slice.taxCents,
+      0
+    );
+    assert.equal(projectedSliceTax, projected1040.bracketTaxTotalCents);
+    assert.equal(projected1040.bracketTaxTotalCents, projected1040.incomeTaxBeforeCreditsCents);
+    assert.equal(
+      projected1040.totalFederalLiabilityCents,
+      projected1040.incomeTaxCents + projected1040.additionalMedicareTaxCents
+    );
   });
 });
