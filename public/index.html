@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="color-scheme" content="light">
+  <title>Taxes</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Taxes</h1>
+      <p class="brand-sub">Federal tracker</p>
+    </div>
+    <div class="topbar-controls">
+      <label class="inline-label" for="year-select">Year</label>
+      <select id="year-select" name="year"></select>
+      <button type="button" id="add-year-btn">Add year</button>
+      <div class="toggle" role="group" aria-label="YTD or projected">
+        <button type="button" id="mode-ytd" class="toggle-btn" aria-pressed="true">YTD</button>
+        <button type="button" id="mode-projected" class="toggle-btn" aria-pressed="false">Projected</button>
+      </div>
+      <button type="button" id="settings-btn">Settings</button>
+    </div>
+  </header>
+
+  <nav class="tabs" aria-label="Tables">
+    <button type="button" class="tab active" data-view="payday">Payday</button>
+    <button type="button" class="tab" data-view="paychecks">Paychecks</button>
+    <button type="button" class="tab" data-view="quarterly">Quarterly</button>
+    <button type="button" class="tab" data-view="deductions">Deductions</button>
+    <button type="button" class="tab" data-view="payroll">Payroll Check</button>
+  </nav>
+
+  <main id="main">
+    <p id="status-live" class="sr-only" aria-live="polite"></p>
+    <div id="banner" class="banner" hidden></div>
+
+    <section id="view-payday" class="view">
+      <article class="card payday-card">
+        <h2>Payday</h2>
+        <form id="drop-form">
+          <label class="dropzone" id="dropzone" for="pdf-input">
+            <strong>Drop Pay Stub PDF</strong>
+            <span>or tap to choose a Boeing PeopleSoft advice PDF</span>
+            <input id="pdf-input" name="pdf" type="file" accept="application/pdf">
+          </label>
+        </form>
+
+        <form id="manual-form" class="manual-grid">
+          <div class="field">
+            <label for="manual-date">Date</label>
+            <input id="manual-date" name="date" type="date" required>
+          </div>
+          <div class="field">
+            <label for="manual-taxable">Fed Taxable</label>
+            <input id="manual-taxable" name="fedTaxable" type="text" inputmode="decimal" autocomplete="off" required>
+          </div>
+          <div class="field">
+            <label for="manual-withheld">Fed Withheld</label>
+            <input id="manual-withheld" name="fedWithheld" type="text" inputmode="decimal" autocomplete="off" required>
+          </div>
+          <div class="field">
+            <label for="manual-gross">Gross (optional)</label>
+            <input id="manual-gross" name="gross" type="text" inputmode="decimal" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="manual-ot">OT Premium (optional)</label>
+            <input id="manual-ot" name="otPremium" type="text" inputmode="decimal" autocomplete="off">
+          </div>
+          <div class="field field-action">
+            <button type="submit">Preview set-aside</button>
+          </div>
+        </form>
+
+        <div id="preview-panel" class="preview" hidden>
+          <p class="hero-kicker">This paycheck</p>
+          <p id="hero-readout" class="hero">Put $0.00 into savings</p>
+          <div id="parsed-preview" class="parsed-preview"></div>
+          <div id="ytd-warnings" class="warnings" hidden></div>
+          <form id="save-form" class="save-row">
+            <div class="field">
+              <label for="saved-amount">Saved amount</label>
+              <input id="saved-amount" name="saved" type="text" inputmode="decimal" autocomplete="off">
+            </div>
+            <button type="submit">Save</button>
+            <button type="button" id="clear-preview">Clear</button>
+          </form>
+        </div>
+
+        <p class="shortcut"><a href="#view-deductions" id="log-other-link">+ Log deduction / payment / other</a></p>
+      </article>
+
+      <section class="status-strip" aria-label="Status">
+        <article class="status-card">
+          <h2>Savings Bucket</h2>
+          <p id="bucket-balance" class="status-value">$0.00</p>
+          <p id="bucket-ahead" class="status-sub">Ahead $0.00</p>
+        </article>
+        <article class="status-card">
+          <h2>Next Quarterly Payment</h2>
+          <p id="next-quarter-due" class="status-value">$0.00</p>
+          <p id="next-quarter-date" class="status-sub">—</p>
+        </article>
+        <article class="status-card">
+          <h2>Estimated vs Effective Rate</h2>
+          <p id="rate-compare" class="status-value">18% vs 0%</p>
+          <p id="marginal-bracket" class="status-sub">Marginal 10%</p>
+        </article>
+      </section>
+    </section>
+
+    <section id="view-paychecks" class="view" hidden>
+      <article class="card">
+        <h2>Paychecks</h2>
+        <div class="table-wrap">
+          <table id="paychecks-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Advice #</th>
+                <th>Fed Taxable</th>
+                <th>Fed Withheld</th>
+                <th>Gross</th>
+                <th>Saved</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section id="view-quarterly" class="view" hidden>
+      <article class="card">
+        <h2>Quarterly estimated payments</h2>
+        <p id="safe-harbor-note" class="hint"></p>
+        <div class="table-wrap">
+          <table id="quarterly-table">
+            <thead>
+              <tr>
+                <th>Due</th>
+                <th>Cumulative target</th>
+                <th>Minimum due</th>
+                <th>Amount Paid</th>
+                <th>Date Paid</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section id="view-deductions" class="view" hidden>
+      <article class="card">
+        <h2>Deductions</h2>
+        <div class="compare-bar" id="deduction-compare"></div>
+        <form id="estimated-deduction-form" class="inline-form">
+          <div class="field">
+            <label for="estimated-deduction">Estimated Deduction</label>
+            <input id="estimated-deduction" name="estimatedDeduction" type="text" inputmode="decimal">
+          </div>
+          <button type="submit">Update estimated deduction</button>
+        </form>
+        <fieldset class="sales-toggle">
+          <legend>Sales tax source</legend>
+          <label><input type="radio" name="sales-source" id="sales-table" value="table"> IRS WA sales-tax table</label>
+          <label><input type="radio" name="sales-source" id="sales-logged" value="logged"> Logged sales-tax receipts</label>
+        </fieldset>
+        <form id="deduction-add-form" class="inline-form">
+          <div class="field">
+            <label for="ded-date">Date</label>
+            <input id="ded-date" name="date" type="date" required>
+          </div>
+          <div class="field">
+            <label for="ded-category">Category</label>
+            <select id="ded-category" name="category">
+              <option value="mortgage_interest">Mortgage interest</option>
+              <option value="property_tax">Property tax</option>
+              <option value="sales_tax">Sales tax</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ded-amount">Amount</label>
+            <input id="ded-amount" name="amount" type="text" inputmode="decimal" required>
+          </div>
+          <div class="field">
+            <label for="ded-note">Note</label>
+            <input id="ded-note" name="note" type="text">
+          </div>
+          <button type="submit">Add</button>
+        </form>
+        <div class="table-wrap">
+          <table id="deductions-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Category</th>
+                <th>Amount</th>
+                <th>Note</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="card">
+        <h2>Other Tax Items</h2>
+        <form id="other-add-form" class="inline-form">
+          <div class="field">
+            <label for="other-date">Date</label>
+            <input id="other-date" name="date" type="date" required>
+          </div>
+          <div class="field">
+            <label for="other-type">Type</label>
+            <select id="other-type" name="type">
+              <option value="interest">Interest / 1099-INT</option>
+              <option value="other_income">Other Taxable Income</option>
+              <option value="adjustment">Above-the-Line Adjustment</option>
+              <option value="credit">Tax Credit</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="other-amount">Amount</label>
+            <input id="other-amount" name="amount" type="text" inputmode="decimal" required>
+          </div>
+          <div class="field">
+            <label for="other-note">Note</label>
+            <input id="other-note" name="note" type="text">
+          </div>
+          <div class="field checkbox-field">
+            <input id="other-credit" name="creditToSavingsBucket" type="checkbox">
+            <label for="other-credit">Credit to Tax Savings Bucket</label>
+          </div>
+          <button type="submit">Add</button>
+        </form>
+        <div class="table-wrap">
+          <table id="other-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Type</th>
+                <th>Amount</th>
+                <th>Note</th>
+                <th>Bucket</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section id="view-payroll" class="view" hidden>
+      <article class="card">
+        <h2>Payroll Check</h2>
+        <div id="payroll-grid" class="payroll-grid"></div>
+      </article>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span id="footer-version">Version 0.1.0</span>
+  </footer>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <form method="dialog" id="settings-form" class="settings-form">
+      <h2 id="settings-title">Settings</h2>
+      <div class="field">
+        <label for="set-rate">Estimated Rate</label>
+        <input id="set-rate" name="estimatedRate" type="text" inputmode="decimal">
+      </div>
+      <div class="field">
+        <label for="set-estimated-deduction">Estimated Deduction</label>
+        <input id="set-estimated-deduction" name="estimatedDeduction" type="text" inputmode="decimal">
+      </div>
+      <div class="field">
+        <label for="set-prior-tax">Prior-Year Total Tax</label>
+        <input id="set-prior-tax" name="priorYearTax" type="text" inputmode="decimal">
+      </div>
+      <div class="field checkbox-field">
+        <input id="set-prior-agi" name="priorYearAgiOver150k" type="checkbox">
+        <label for="set-prior-agi">Prior-year AGI over $150,000</label>
+      </div>
+      <div class="field">
+        <label for="set-periods">Pay periods per year</label>
+        <input id="set-periods" name="payPeriodsPerYear" type="text" inputmode="numeric">
+      </div>
+      <div class="field">
+        <label for="set-remaining">Projected remaining taxable income (optional override)</label>
+        <input id="set-remaining" name="remainingTaxableOverride" type="text" inputmode="decimal">
+      </div>
+      <div class="field">
+        <label for="set-sales-table">IRS WA sales-tax table amount</label>
+        <input id="set-sales-table" name="salesTaxTable" type="text" inputmode="decimal">
+      </div>
+      <div class="field">
+        <label for="set-pfml">WA PFML employee rate</label>
+        <input id="set-pfml" name="waPfmlRate" type="text" inputmode="decimal">
+      </div>
+      <fieldset>
+        <legend>Text Size</legend>
+        <label><input type="radio" name="textSize" value="medium"> Medium</label>
+        <label><input type="radio" name="textSize" value="large"> Large</label>
+        <label><input type="radio" name="textSize" value="xlarge"> Extra large</label>
+      </fieldset>
+      <div class="settings-actions">
+        <button type="submit" value="save" id="settings-save">Save settings</button>
+        <button type="submit" value="cancel">Close</button>
+      </div>
+      <hr>
+      <div class="field">
+        <label for="import-json">JSON backup import</label>
+        <input id="import-json" type="file" accept="application/json">
+      </div>
+      <button type="button" id="export-json">Export JSON backup</button>
+      <div class="field">
+        <label for="import-xml">SpreadsheetML XML import (.xml)</label>
+        <input id="import-xml" type="file" accept=".xml,text/xml,application/xml">
+      </div>
+      <p id="settings-version" class="hint">Version 0.1.0</p>
+    </form>
+  </dialog>
+
+  <dialog id="edit-dialog" aria-labelledby="edit-title">
+    <form method="dialog" id="edit-form">
+      <h2 id="edit-title">Edit</h2>
+      <div id="edit-fields"></div>
+      <div class="settings-actions">
+        <button type="submit" value="save">Save</button>
+        <button type="submit" value="cancel">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>

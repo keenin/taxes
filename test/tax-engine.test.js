@@ -1,0 +1,270 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { loadTaxYearConfig } = require('../src/tax-config');
+const {
+  incomeTaxOnTaxable,
+  recommendedSetAside,
+  effectiveSaltCap,
+  itemizedDeduction,
+  effectiveDeduction,
+  qualifiedOvertimePremium,
+  qualifiedOvertimeDeduction,
+  additionalMedicareTax,
+  socialSecurityTax,
+  annualSafeHarborTarget,
+  quarterlyMinimums,
+  savingsBucket,
+  taxesStillOwed,
+  computeYearPicture,
+} = require('../src/tax-engine');
+
+const y2026 = loadTaxYearConfig(2026);
+const y2027 = loadTaxYearConfig(2027);
+
+describe('2026 and 2027 brackets', () => {
+  it('computes 2026 tax at bracket edges', () => {
+    assert.equal(incomeTaxOnTaxable(1240000n, y2026.brackets), 124000n);
+    assert.equal(incomeTaxOnTaxable(5040000n, y2026.brackets), 580000n);
+    assert.equal(incomeTaxOnTaxable(0n, y2026.brackets), 0n);
+  });
+
+  it('computes 2027 tax at bracket edges', () => {
+    assert.equal(incomeTaxOnTaxable(1280000n, y2027.brackets), 128000n);
+    assert.equal(incomeTaxOnTaxable(5202500n, y2027.brackets), 128000n + 470700n);
+  });
+});
+
+describe('rate-smoothing set-aside', () => {
+  it('uses the estimated rate when actual is lower and subtracts withholding', () => {
+    const saved = recommendedSetAside({
+      paycheckTaxableCents: 100000n,
+      estimatedRate: 18000n,
+      actualEffectiveRate: 9000n,
+      fedWithheldCents: 10000n,
+    });
+    assert.equal(saved, 8000n);
+  });
+
+  it('uses the actual rate when it exceeds the estimated rate and still subtracts withholding', () => {
+    const saved = recommendedSetAside({
+      paycheckTaxableCents: 100000n,
+      estimatedRate: 18000n,
+      actualEffectiveRate: 22000n,
+      fedWithheldCents: 10000n,
+    });
+    assert.equal(saved, 12000n);
+  });
+
+  it('handles actual equal to estimated', () => {
+    const saved = recommendedSetAside({
+      paycheckTaxableCents: 100000n,
+      estimatedRate: 18000n,
+      actualEffectiveRate: 18000n,
+      fedWithheldCents: 5000n,
+    });
+    assert.equal(saved, 13000n);
+  });
+
+  it('returns zero for zero taxable income', () => {
+    const saved = recommendedSetAside({
+      paycheckTaxableCents: 0n,
+      estimatedRate: 18000n,
+      actualEffectiveRate: 25000n,
+      fedWithheldCents: 1000n,
+    });
+    assert.equal(saved, 0n);
+  });
+
+  it('never recommends a negative set-aside', () => {
+    const saved = recommendedSetAside({
+      paycheckTaxableCents: 100000n,
+      estimatedRate: 18000n,
+      actualEffectiveRate: 10000n,
+      fedWithheldCents: 50000n,
+    });
+    assert.equal(saved, 0n);
+  });
+});
+
+describe('deductions and SALT phase-down', () => {
+  it('keeps the 2026 SALT cap at or below the MAGI threshold', () => {
+    assert.equal(effectiveSaltCap(50500000n, y2026), 4040000n);
+  });
+
+  it('phases the 2026 SALT cap down 30% of MAGI over $505,000', () => {
+    assert.equal(effectiveSaltCap(51500000n, y2026), 3740000n);
+  });
+
+  it('floors the SALT cap at $10,000', () => {
+    assert.equal(effectiveSaltCap(90000000n, y2026), 1000000n);
+  });
+
+  it('uses 2027 SALT figures', () => {
+    assert.equal(effectiveSaltCap(51005000n, y2027), 4080400n);
+  });
+
+  it('builds itemized deduction from mortgage, limited SALT, and other', () => {
+    const itemized = itemizedDeduction({
+      mortgageInterestCents: 800000n,
+      propertyTaxCents: 300000n,
+      salesTaxCents: 174600n,
+      otherDeductionsCents: 50000n,
+      magiCents: 12000000n,
+      config: y2026,
+    });
+    assert.equal(itemized.saltAllowedCents, 474600n);
+    assert.equal(itemized.itemizedCents, 1324600n);
+  });
+
+  it('returns logged, estimated, and standard deductions separately', () => {
+    const result = effectiveDeduction({
+      itemizedCents: 1000000n,
+      estimatedDeductionCents: 1800000n,
+      standardDeductionCents: 1610000n,
+    });
+    assert.equal(result.effectiveDeductionCents, 1800000n);
+    assert.equal(result.itemizedCents, 1000000n);
+    assert.equal(result.estimatedDeductionCents, 1800000n);
+    assert.equal(result.standardDeductionCents, 1610000n);
+  });
+});
+
+describe('qualified overtime deduction', () => {
+  it('takes one-third of overtime and one-fourth of double time', () => {
+    assert.equal(qualifiedOvertimePremium(30000n, 20000n, null), 15000n);
+  });
+
+  it('caps at $12,500 and phases out $100 per $1,000 MAGI over $150,000', () => {
+    const full = qualifiedOvertimeDeduction(2000000n, 15000000n, y2026);
+    assert.equal(full.deductionCents, 1250000n);
+    const phased = qualifiedOvertimeDeduction(2000000n, 15100000n, y2026);
+    assert.equal(phased.deductionCents, 1240000n);
+    const gone = qualifiedOvertimeDeduction(2000000n, 27500000n, y2026);
+    assert.equal(gone.deductionCents, 0n);
+  });
+});
+
+describe('payroll taxes', () => {
+  it('computes additional Medicare tax over $200,000', () => {
+    assert.equal(additionalMedicareTax(20000000n, y2026), 0n);
+    assert.equal(additionalMedicareTax(21000000n, y2026), 9000n);
+  });
+
+  it('caps Social Security at the 2026 and 2027 wage bases', () => {
+    assert.equal(socialSecurityTax(18450000n, y2026), 1143900n);
+    assert.equal(socialSecurityTax(19230000n, y2027), 1192260n);
+  });
+});
+
+describe('safe harbor and savings bucket', () => {
+  it('uses 90% of projected tax when prior-year tax is unset', () => {
+    const target = annualSafeHarborTarget({
+      projectedTotalFederalTaxCents: 1000000n,
+      priorYearTaxCents: 0,
+      priorYearAgiOver150k: false,
+      config: y2026,
+    });
+    assert.equal(target, 900000n);
+  });
+
+  it('uses 100% or 110% of prior-year tax when that is lower', () => {
+    const hundred = annualSafeHarborTarget({
+      projectedTotalFederalTaxCents: 1000000n,
+      priorYearTaxCents: 800000n,
+      priorYearAgiOver150k: false,
+      config: y2026,
+    });
+    assert.equal(hundred, 800000n);
+    const oneTen = annualSafeHarborTarget({
+      projectedTotalFederalTaxCents: 1000000n,
+      priorYearTaxCents: 800000n,
+      priorYearAgiOver150k: true,
+      config: y2026,
+    });
+    assert.equal(oneTen, 880000n);
+  });
+
+  it('computes quarterly minimums from cumulative targets', () => {
+    const rows = quarterlyMinimums({
+      year: 2026,
+      safeHarborTargetCents: 1000000n,
+      withholdingByDueDate: { 1: 100000n, 2: 200000n, 3: 300000n, 4: 400000n },
+      paymentsByQuarter: { 1: 50000n, 2: 0n, 3: 0n, 4: 0n },
+    });
+    assert.equal(rows[0].dueDate, '2026-04-15');
+    assert.equal(rows[0].cumulativeTargetCents, 250000n);
+    assert.equal(rows[0].minimumDueCents, 100000n);
+    assert.equal(rows[1].minimumDueCents, 250000n);
+    assert.equal(rows[3].dueDate, '2027-01-15');
+  });
+
+  it('computes the tax savings bucket and taxes still owed', () => {
+    assert.equal(
+      savingsBucket({
+        paycheckSavedCents: 500000n,
+        quarterlyPaidCents: 100000n,
+        creditedInterestCents: 2500n,
+      }),
+      402500n
+    );
+    assert.equal(
+      taxesStillOwed({
+        totalFederalLiabilityCents: 800000n,
+        totalFedWithheldCents: 500000n,
+        totalQuarterlyPaidCents: 100000n,
+      }),
+      200000n
+    );
+  });
+});
+
+describe('year picture', () => {
+  it('sums unlimited paycheck rows and applies the standard deduction', () => {
+    const paychecks = [];
+    for (let i = 0; i < 30; i += 1) {
+      paychecks.push({
+        adviceDate: `2026-01-${String((i % 28) + 1).padStart(2, '0')}`,
+        grossCents: 400000,
+        fedTaxableCents: 400000,
+        fedWithheldCents: 40000,
+        fedAddlMedCents: 0,
+        overtimeCents: 0,
+        doubleTimeCents: 0,
+        otPremiumCents: 0,
+        savedCents: 20000,
+        fedSocialSecCents: 0,
+        fedMedicareCents: 0,
+        waFliEeCents: 0,
+        waMliEeCents: 0,
+        waIndustrialCents: 0,
+      });
+    }
+    const picture = computeYearPicture({
+      config: y2026,
+      mode: 'ytd',
+      paychecks,
+      deductions: [],
+      otherItems: [],
+      quarterly: [],
+      yearSettings: {
+        year: 2026,
+        estimatedRate: 18000,
+        estimatedDeductionCents: 0,
+        priorYearTaxCents: 0,
+        priorYearAgiOver150k: false,
+        payPeriodsPerYear: 26,
+        remainingTaxableOverrideCents: null,
+        salesTaxTableCents: 174600,
+        useSalesTaxTable: true,
+        waPfmlRate: 807,
+      },
+      asOfDate: '2026-12-23',
+    });
+    assert.equal(picture.paycheckCount, 30);
+    assert.equal(picture.wagesTaxableCents, 12000000n);
+    assert.equal(picture.standardDeductionCents, 1610000n);
+    assert.ok(picture.totalFederalLiabilityCents > 0n);
+  });
+});
