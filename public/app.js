@@ -333,10 +333,9 @@ function renderForm1040() {
     f.priorYearSafeHarborCents === null || f.priorYearSafeHarborCents === undefined
       ? 'Not set'
       : formatCents(f.priorYearSafeHarborCents);
-  const balanceLabel =
-    (f.overpaidCents || 0) > 0
-      ? `Overpaid ${formatCents(f.overpaidCents)}`
-      : `Remaining taxes owed ${formatCents(f.remainingOwedCents)}`;
+  const overpaid = (f.overpaidCents || 0) > 0;
+  const balanceLabel = overpaid ? 'Overpaid' : 'Remaining taxes owed';
+  const balanceAmount = formatCents(overpaid ? f.overpaidCents : f.remainingOwedCents);
 
   $('form1040-breakdown').innerHTML = `
     <section class="form1040-section">
@@ -436,7 +435,7 @@ function renderForm1040() {
         ${form1040Line('Federal additional Medicare withheld', formatCents(f.additionalMedicareWithheldCents))}
         ${form1040Line('Quarterly payments', formatCents(f.quarterlyPaidCents))}
         ${form1040Line('Total paid', formatCents(f.totalPaidCents), 'total')}
-        ${form1040Line('Balance', balanceLabel, 'total')}
+        ${form1040Line(balanceLabel, balanceAmount, 'total')}
         ${form1040Line(`${formatRate(f.currentYearSafeHarborRate)} of current-year tax`, formatCents(f.currentYearSafeHarborCents))}
         ${form1040Line('Prior-year tax', formatCents(f.priorYearTaxCents))}
         ${form1040Line(`${formatRate(f.priorYearSafeHarborRate)} of prior-year tax`, priorSafeHarbor)}
