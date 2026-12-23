@@ -1,6 +1,6 @@
 {
   "name": "taxes",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "private": true,
   "description": "Self-hosted personal federal tax and quarterly estimated payment tracker",
   "main": "server.js",

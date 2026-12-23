@@ -11,21 +11,32 @@ const {
   clampNonNegative,
 } = require('./money');
 
-function incomeTaxOnTaxable(taxableCents, brackets) {
+function incomeTaxBracketSlices(taxableCents, brackets) {
   let remaining = clampNonNegative(taxableCents);
   let prevCap = 0n;
   let tax = 0n;
+  const slices = [];
   for (const bracket of brackets) {
-    if (remaining === 0n) break;
     const cap = bracket.upToCents === null ? null : toBigInt(bracket.upToCents);
-    const slice = cap === null ? remaining : minBig(remaining, cap - prevCap);
-    if (slice > 0n) {
-      tax += applyRate(slice, bracket.rate);
-      remaining -= slice;
-    }
+    const width = cap === null ? remaining : cap - prevCap;
+    const slice = remaining > 0n ? (cap === null ? remaining : minBig(remaining, width)) : 0n;
+    const sliceTax = slice > 0n ? applyRate(slice, bracket.rate) : 0n;
+    slices.push({
+      fromCents: prevCap,
+      upToCents: cap,
+      taxedCents: slice,
+      rate: toBigInt(bracket.rate),
+      taxCents: sliceTax,
+    });
+    tax += sliceTax;
+    remaining -= slice;
     if (cap !== null) prevCap = cap;
   }
-  return tax;
+  return { slices, taxCents: tax };
+}
+
+function incomeTaxOnTaxable(taxableCents, brackets) {
+  return incomeTaxBracketSlices(taxableCents, brackets).taxCents;
 }
 
 function marginalBracket(taxableCents, brackets) {
@@ -67,16 +78,21 @@ function qualifiedOvertimeDeduction(premiumCents, magiCents, config) {
   const cap = toBigInt(config.overtimeDeductionCapCents);
   const start = toBigInt(config.overtimePhaseDownStartCents);
   const magi = toBigInt(magiCents);
-  let allowed = minBig(premium, cap);
+  const cappedPremium = minBig(premium, cap);
+  let reduction = 0n;
+  let allowed = cappedPremium;
   if (magi > start) {
     const excess = magi - start;
     const thousands = excess / 100000n; // $1,000 = 100000 cents; statute: each full $1,000
-    const reduction = thousands * toBigInt(config.overtimePhaseDownPerThousandCents);
-    allowed = clampNonNegative(allowed - reduction);
+    reduction = thousands * toBigInt(config.overtimePhaseDownPerThousandCents);
+    allowed = clampNonNegative(cappedPremium - reduction);
   }
   return {
     premiumCents: premium,
     capCents: cap,
+    cappedPremiumCents: cappedPremium,
+    phaseDownStartCents: start,
+    phaseoutReductionCents: reduction,
     deductionCents: allowed,
     magiCents: magi,
   };
@@ -248,6 +264,16 @@ function sumField(rows, field) {
   return total;
 }
 
+function paycheckColumnTotals(paychecks) {
+  const rows = paychecks || [];
+  return {
+    fedTaxableCents: sumField(rows, 'fedTaxableCents'),
+    fedWithheldCents: sumField(rows, 'fedWithheldCents'),
+    grossCents: sumField(rows, 'grossCents'),
+    savedCents: sumField(rows, 'savedCents'),
+  };
+}
+
 function projectRemaining({
   paychecks,
   payPeriodsPerYear,
@@ -405,6 +431,7 @@ function computeYearPicture(input) {
   }
 
   const totalIncome = wagesTaxable + interest + otherIncome;
+  const paycheckTotals = paycheckColumnTotals(paychecks);
   const agi = clampNonNegative(totalIncome - adjustments);
   const magi = agi;
 
@@ -441,8 +468,12 @@ function computeYearPicture(input) {
   const taxableIncome = clampNonNegative(
     agi - deduction.effectiveDeductionCents - ot.deductionCents
   );
-  const incomeTaxBeforeCredits = incomeTaxOnTaxable(taxableIncome, config.brackets);
+  const bracketTax = incomeTaxBracketSlices(taxableIncome, config.brackets);
+  const incomeTaxBeforeCredits = bracketTax.taxCents;
   const incomeTax = clampNonNegative(incomeTaxBeforeCredits - credits);
+  const addlMedThreshold = toBigInt(config.additionalMedicareThresholdCents);
+  const addlMedWagesOverThreshold =
+    medicareWages > addlMedThreshold ? medicareWages - addlMedThreshold : 0n;
   const addlMed = additionalMedicareTax(medicareWages, config);
   const totalFederalLiability = incomeTax + addlMed;
 
@@ -463,6 +494,9 @@ function computeYearPicture(input) {
     totalFedWithheldCents: totalFedPaidWithholding,
     totalQuarterlyPaidCents: quarterlyPaid,
   });
+  const totalPaid = totalFedPaidWithholding + quarterlyPaid;
+  const remainingOwed = owed > 0n ? owed : 0n;
+  const overpaid = owed < 0n ? -owed : 0n;
 
   const incomeBase = wagesTaxable + interest + otherIncome;
   const effectiveRate = actualEffectiveRate(incomeTax, incomeBase);
@@ -483,6 +517,18 @@ function computeYearPicture(input) {
       mode === 'projected' && q.dueDate >= asOfDate ? asOf + extraProjectedWithholding : asOf;
   }
 
+  const currentYearSafeHarbor = applyRate(
+    totalFederalLiability,
+    config.safeHarborCurrentYearRate
+  );
+  const priorYearSafeHarborCents = priorYearSafeHarbor(
+    yearSettings.priorYearTaxCents || 0,
+    Boolean(yearSettings.priorYearAgiOver150k),
+    config
+  );
+  const priorYearSafeHarborRate = yearSettings.priorYearAgiOver150k
+    ? config.safeHarborPriorYearHighAgiRate
+    : config.safeHarborPriorYearRate;
   const safeHarborTarget = annualSafeHarborTarget({
     projectedTotalFederalTaxCents: totalFederalLiability,
     priorYearTaxCents: yearSettings.priorYearTaxCents || 0,
@@ -508,6 +554,8 @@ function computeYearPicture(input) {
     medicareWagesCents: medicareWages,
     interestCents: interest,
     otherIncomeCents: otherIncome,
+    grossTaxableIncomeCents: totalIncome,
+    paycheckTotals,
     adjustmentsCents: adjustments,
     creditsCents: credits,
     creditedInterestCents: creditedInterest,
@@ -563,33 +611,74 @@ function computeYearPicture(input) {
     waIndustrialWithheldCents:
       sumField(paychecks, 'waIndustrialCents') + projection.remainingWaIndustrialCents,
     paycheckCount: paychecks.length,
+    form1040: {
+      wagesTaxableCents: wagesTaxable,
+      interestCents: interest,
+      otherIncomeCents: otherIncome,
+      totalIncomeCents: totalIncome,
+      adjustmentsCents: adjustments,
+      agiCents: agi,
+      mortgageInterestCents: mortgage,
+      propertyTaxCents: propertyTax,
+      salesTaxUsedCents: salesTaxUsed,
+      saltPaidCents: itemized.saltPaidCents,
+      saltCapCents: itemized.saltCapCents,
+      saltAllowedCents: itemized.saltAllowedCents,
+      otherItemizedCents: otherDed,
+      itemizedCents: deduction.itemizedCents,
+      estimatedDeductionCents: deduction.estimatedDeductionCents,
+      standardDeductionCents: deduction.standardDeductionCents,
+      deductionUsedCents: deduction.effectiveDeductionCents,
+      deductionSource: deduction.source,
+      overtimePremiumCents: ot.premiumCents,
+      overtimeCapCents: ot.capCents,
+      overtimeCappedPremiumCents: ot.cappedPremiumCents,
+      overtimeMagiCents: ot.magiCents,
+      overtimePhaseDownStartCents: ot.phaseDownStartCents,
+      overtimePhaseoutReductionCents: ot.phaseoutReductionCents,
+      overtimeDeductionCents: ot.deductionCents,
+      taxableIncomeCents: taxableIncome,
+      bracketSlices: bracketTax.slices,
+      bracketTaxTotalCents: bracketTax.taxCents,
+      incomeTaxBeforeCreditsCents: incomeTaxBeforeCredits,
+      creditsCents: credits,
+      incomeTaxCents: incomeTax,
+      medicareWagesCents: medicareWages,
+      additionalMedicareThresholdCents: addlMedThreshold,
+      additionalMedicareWagesOverThresholdCents: addlMedWagesOverThreshold,
+      additionalMedicareRate: toBigInt(config.additionalMedicareRate),
+      additionalMedicareTaxCents: addlMed,
+      totalFederalLiabilityCents: totalFederalLiability,
+      fedWithheldCents: fedWithheld,
+      additionalMedicareWithheldCents: addlMedWithheld,
+      quarterlyPaidCents: quarterlyPaid,
+      totalPaidCents: totalPaid,
+      taxesStillOwedCents: owed,
+      remainingOwedCents: remainingOwed,
+      overpaidCents: overpaid,
+      currentYearSafeHarborRate: toBigInt(config.safeHarborCurrentYearRate),
+      currentYearSafeHarborCents: currentYearSafeHarbor,
+      priorYearTaxCents: toBigInt(yearSettings.priorYearTaxCents || 0),
+      priorYearSafeHarborRate: toBigInt(priorYearSafeHarborRate),
+      priorYearSafeHarborCents,
+      safeHarborTargetCents: safeHarborTarget,
+    },
   };
 }
 
-function serializePicture(picture) {
-  const out = {};
-  for (const [key, value] of Object.entries(picture)) {
-    if (typeof value === 'bigint') out[key] = toSafeNumber(value);
-    else if (Array.isArray(value)) {
-      out[key] = value.map((row) => {
-        if (row && typeof row === 'object') {
-          const copy = {};
-          for (const [k, v] of Object.entries(row)) {
-            copy[k] = typeof v === 'bigint' ? toSafeNumber(v) : v;
-          }
-          return copy;
-        }
-        return row;
-      });
-    } else if (value && typeof value === 'object') {
-      const copy = {};
-      for (const [k, v] of Object.entries(value)) {
-        copy[k] = typeof v === 'bigint' ? toSafeNumber(v) : v;
-      }
-      out[key] = copy;
-    } else out[key] = value;
+function serializeValue(value) {
+  if (typeof value === 'bigint') return toSafeNumber(value);
+  if (Array.isArray(value)) return value.map(serializeValue);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = serializeValue(v);
+    return out;
   }
-  return out;
+  return value;
+}
+
+function serializePicture(picture) {
+  return serializeValue(picture);
 }
 
 function previewPaycheckSetAside({
@@ -617,6 +706,7 @@ function previewPaycheckSetAside({
 }
 
 module.exports = {
+  incomeTaxBracketSlices,
   incomeTaxOnTaxable,
   marginalBracket,
   effectiveSaltCap,
@@ -637,6 +727,7 @@ module.exports = {
   savingsBucket,
   taxesStillOwed,
   projectRemaining,
+  paycheckColumnTotals,
   computeYearPicture,
   serializePicture,
   previewPaycheckSetAside,

@@ -275,8 +275,11 @@ button[type="button"]:not(.tab):not(.toggle-btn),
 
 .status-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  grid-template-columns: 1fr;
   gap: 0.75rem;
+}
+@media (min-width: 40rem) {
+  .status-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .status-value { margin: 0; font-size: 1.35em; font-weight: 700; }
 .status-sub { margin: 0.25rem 0 0; }
@@ -291,6 +294,17 @@ th, td {
   vertical-align: top;
 }
 th { color: var(--muted); font-weight: 600; }
+#paychecks-table th:nth-child(n+3):nth-child(-n+6),
+#paychecks-table td:nth-child(n+3):nth-child(-n+6) {
+  white-space: nowrap;
+}
+#paychecks-table tfoot th,
+#paychecks-table tfoot td {
+  font-weight: 700;
+  color: var(--ink);
+  border-top: 2px solid var(--line);
+  border-bottom: 0;
+}
 
 .compare-bar {
   display: grid;
@@ -306,6 +320,60 @@ th { color: var(--muted); font-weight: 600; }
 .compare-item.active { border-color: var(--accent); background: #f3faf7; }
 
 .sales-toggle { border: 0; padding: 0; margin: 0 0 1rem; display: grid; gap: 0.35rem; }
+
+.form1040 {
+  display: grid;
+  gap: 0.9rem;
+}
+.form1040-section {
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  padding: 0.8rem;
+  min-width: 0;
+}
+.form1040-section h3 {
+  margin: 0 0 0.6rem;
+  font-size: 1.05em;
+}
+.form1040-lines { display: grid; gap: 0.35rem; }
+.form1040-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.form1040-line .label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.form1040-line .amount {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.form1040-line.total {
+  font-weight: 700;
+  border-top: 1px solid var(--line);
+  padding-top: 0.35rem;
+  margin-top: 0.15rem;
+}
+.form1040-compare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+  gap: 0.5rem;
+  margin: 0.6rem 0;
+}
+#form1040-brackets th,
+#form1040-brackets td { white-space: nowrap; }
+#form1040-brackets tfoot th,
+#form1040-brackets tfoot td {
+  font-weight: 700;
+  color: var(--ink);
+  border-top: 2px solid var(--line);
+  border-bottom: 0;
+}
 
 .payroll-grid {
   display: grid;

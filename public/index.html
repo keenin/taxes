@@ -32,6 +32,7 @@
     <button type="button" class="tab" data-view="paychecks">Paychecks</button>
     <button type="button" class="tab" data-view="quarterly">Quarterly</button>
     <button type="button" class="tab" data-view="deductions">Deductions</button>
+    <button type="button" class="tab" data-view="form1040">1040 Breakdown</button>
     <button type="button" class="tab" data-view="payroll">Payroll Check</button>
   </nav>
 
@@ -125,6 +126,11 @@
 
       <section class="status-strip" aria-label="Status">
         <article class="status-card">
+          <h2>Total Taxable Income</h2>
+          <p id="gross-taxable-income" class="status-value">$0.00</p>
+          <p id="taxable-after-deductions" class="status-sub">After deductions $0.00</p>
+        </article>
+        <article class="status-card">
           <h2>Savings Bucket</h2>
           <p id="bucket-balance" class="status-value">$0.00</p>
           <p id="bucket-ahead" class="status-sub">Ahead $0.00</p>
@@ -159,6 +165,16 @@
               </tr>
             </thead>
             <tbody></tbody>
+            <tfoot>
+              <tr>
+                <th colspan="2" scope="row">Totals</th>
+                <td id="paychecks-total-taxable">$0.00</td>
+                <td id="paychecks-total-withheld">$0.00</td>
+                <td id="paychecks-total-gross">$0.00</td>
+                <td id="paychecks-total-saved">$0.00</td>
+                <td></td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       </article>
@@ -290,6 +306,14 @@
       </article>
     </section>
 
+    <section id="view-form1040" class="view" hidden>
+      <article class="card">
+        <h2>1040 Breakdown</h2>
+        <p id="form1040-mode-note" class="hint"></p>
+        <div id="form1040-breakdown" class="form1040"></div>
+      </article>
+    </section>
+
     <section id="view-payroll" class="view" hidden>
       <article class="card">
         <h2>Payroll Check</h2>
@@ -299,7 +323,7 @@
   </main>
 
   <footer class="footer">
-    <span id="footer-version">Version 0.2.1</span>
+    <span id="footer-version">Version 0.3.0</span>
   </footer>
 
   <dialog id="settings-dialog" aria-labelledby="settings-title">
@@ -357,7 +381,7 @@
         <label for="import-xml">SpreadsheetML XML import (.xml)</label>
         <input id="import-xml" type="file" accept=".xml,text/xml,application/xml">
       </div>
-      <p id="settings-version" class="hint">Version 0.2.1</p>
+      <p id="settings-version" class="hint">Version 0.3.0</p>
     </form>
   </dialog>
 
