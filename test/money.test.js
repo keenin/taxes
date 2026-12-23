@@ -15,6 +15,9 @@ describe('integer money math', () => {
     assert.equal(parseMoneyToCents('1,234.56'), 123456n);
     assert.equal(parseMoneyToCents('$1,234.56'), 123456n);
     assert.equal(parseMoneyToCents('.00'), 0n);
+    assert.equal(parseMoneyToCents('.05'), 5n);
+    assert.equal(parseMoneyToCents('.11'), 11n);
+    assert.equal(parseMoneyToCents('.27'), 27n);
     assert.equal(parseMoneyToCents('.50'), 50n);
     assert.equal(parseMoneyToCents('-.00'), 0n);
     assert.equal(parseMoneyToCents('0'), 0n);

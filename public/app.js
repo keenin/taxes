@@ -1,7 +1,7 @@
 'use strict';
 
 const state = {
-  version: '0.2.0',
+  version: '0.2.1',
   year: 2026,
   mode: 'ytd',
   textSize: 'large',
@@ -437,8 +437,10 @@ function renderBatchPreview(batch) {
       const paycheck = item.paycheck || {};
       const notes = (item.warnings || []).map((warning) => warning.message).join(' ');
       const disabled = item.status === 'Error' || item.duplicateAdvice ? 'disabled' : '';
+      const filename = item.filename || '—';
       return `<tr>
         <td data-label="Include"><input type="checkbox" data-batch-include="${index}" ${item.include ? 'checked' : ''} ${disabled}></td>
+        <td class="batch-file" data-label="File" title="${escapeHtml(filename)}">${escapeHtml(filename)}</td>
         <td data-label="Date">${escapeHtml(paycheck.adviceDate || '—')}</td>
         <td data-label="Advice #">${escapeHtml(paycheck.adviceNumber || '—')}</td>
         <td data-label="Gross">${paycheck.grossCents || paycheck.grossCents === 0 ? formatCents(paycheck.grossCents) : '—'}</td>

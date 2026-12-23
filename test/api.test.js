@@ -30,7 +30,7 @@ describe('HTTP API', () => {
     const res = await fetch(`${base}/health`);
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.deepEqual(body, { status: 'ok', version: '0.2.0' });
+    assert.deepEqual(body, { status: 'ok', version: '0.2.1' });
   });
 
   it('serves the main page', async () => {
@@ -38,7 +38,8 @@ describe('HTTP API', () => {
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.match(html, /Drop Pay Stub PDF/);
-    assert.match(html, /Version 0.2.0/);
+    assert.match(html, /Version 0.2.1/);
+    assert.match(html, /<th>File<\/th>/);
     assert.match(html, /accept="\.pdf,application\/pdf"/);
     assert.match(html, /multiple/);
   });
@@ -189,11 +190,66 @@ describe('HTTP API', () => {
     assert.equal(body.items[1].include, false);
     assert.equal(body.items[2].include, true);
     assert.equal(body.saveCount, 2);
-    assert.ok(body.items[0].preview.recommendedSetAsideCents >= 0);
+    assert.deepEqual(
+      body.items.map((item) => item.filename).sort(),
+      ['duplicate.pdf', 'first.pdf', 'later.pdf']
+    );
+    assert.equal(body.items[2].filename, 'later.pdf');
+    const included = body.items.find((item) => item.include);
+    assert.ok(included.preview.recommendedSetAsideCents >= 0);
     assert.ok(body.items[2].paycheck.displayOtPremiumCents > 0);
 
     const year = await fetch(`${base}/api/years/2026?mode=ytd`);
     const bundle = await year.json();
     assert.equal(bundle.paychecks.length, 1);
+  });
+
+  it('parses a Check Date off-cycle PDF and keeps filenames on batch preview rows', async () => {
+    const offcycleText = fs.readFileSync(
+      path.join(__dirname, 'fixtures', 'synthetic-boeing-offcycle.txt'),
+      'utf8'
+    );
+    const form = new FormData();
+    form.append('file', new Blob([buildSimplePdf(offcycleText)], { type: 'application/pdf' }), 'award-gross-up.pdf');
+    form.append('year', '2026');
+    const parsedRes = await fetch(`${base}/api/paystubs/parse?year=2026`, { method: 'POST', body: form });
+    assert.equal(parsedRes.status, 200);
+    const parsedBody = await parsedRes.json();
+    assert.equal(parsedBody.parsed.header.adviceDate, '2026-10-09');
+    assert.equal(parsedBody.parsed.header.adviceNumber, '098765432');
+    assert.equal(parsedBody.paycheck.fedTaxableCents, 1850);
+    assert.equal(parsedBody.paycheck.fedWithheldCents, 420);
+    assert.equal(parsedBody.paycheck.netPayCents, 0);
+
+    const preview = await fetch(`${base}/api/paystubs/batch-preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        year: 2026,
+        items: [
+          {
+            filename: 'award-gross-up.pdf',
+            parsed: parsedBody.parsed,
+            paycheck: parsedBody.paycheck,
+            year: parsedBody.year,
+          },
+          {
+            filename: 'unknown-format.pdf',
+            error: 'Could not read Advice Date or Check Date from this pay stub.',
+            include: false,
+          },
+        ],
+      }),
+    });
+    assert.equal(preview.status, 200);
+    const body = await preview.json();
+    const parsedRow = body.items.find((item) => item.filename === 'award-gross-up.pdf');
+    const errorRow = body.items.find((item) => item.filename === 'unknown-format.pdf');
+    assert.ok(parsedRow);
+    assert.ok(errorRow);
+    assert.equal(parsedRow.include, true);
+    assert.equal(errorRow.status, 'Error');
+    assert.equal(errorRow.include, false);
+    assert.equal(errorRow.filename, 'unknown-format.pdf');
   });
 });

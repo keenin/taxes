@@ -155,10 +155,17 @@ function parsePaystubText(text) {
   if (!text || !String(text).trim()) {
     throw new Error('pay stub text is empty');
   }
-  const adviceDateRaw = extractHeaderValue(text, ['Advice Date']);
+  const adviceDateRaw = extractHeaderValue(text, ['Advice Date', 'Check Date']);
   const payBeginRaw = extractHeaderValue(text, ['Pay Begin Date', 'Pay Begin']);
   const payEndRaw = extractHeaderValue(text, ['Pay End Date', 'Pay End']);
-  const adviceNumber = extractHeaderValue(text, ['Advice #', 'Advice Number', 'Advice No']);
+  const adviceNumber = extractHeaderValue(text, [
+    'Advice #',
+    'Advice Number',
+    'Advice No',
+    'Check #',
+    'Check Number',
+    'Check No',
+  ]);
 
   const summary = parseSummaryBlock(text);
   const totalGross = summary ? summary.totalGross : findLabeledAmounts(text, ['TOTAL GROSS']);
@@ -218,7 +225,7 @@ function parsePaystubText(text) {
   };
 
   if (!parsed.header.adviceDate) {
-    throw new Error('Could not read Advice Date from this pay stub.');
+    throw new Error('Could not read Advice Date or Check Date from this pay stub.');
   }
   if (!parsed.current.totalGrossCents && !parsed.current.fedTaxableGrossCents) {
     throw new Error('Could not read TOTAL GROSS or FED TAXABLE GROSS from this pay stub.');
