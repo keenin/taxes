@@ -1,0 +1,36 @@
+Example Aerospace Corp                           Pay Begin Date:                           10/04/2026      Business Unit:                                          DIV1
+P. O. Box 1000, Mailcode 1A2-34                  Pay End Date:                             10/04/2026      Check #:                                            098765432
+Anytown, WA 98000-0000                                                                                     Check Date:                                         10/09/2026
+                                                                                                           Employer Phone Number:                            800-555-0100
+                                EMPLOYEE INFORMATION                                                       TAX DATA:                  Federal                  WA State
+
+Alex Sample                                      Employee ID:                                 1000001      Marital Status:                  S                          N
+100 Main Street                                  Location:                                     WA001       Allowances:                      0                          0
+Anytown WA 98000                                                                                           Addl. Amount:                  .00
+USA                                                                                                        Depend Amt:                    .00
+
+
+                                  HOURS AND EARNINGS                                                                                   TAXES
+                                       ---------------------------Current--------------------------        Description                             Current          YTD
+Description                          Shift                Rate             Hours              Earnings     Fed Withholdng                             4.20      10,200.50
+Spot Award Gross Up                                                                               18.50    Fed Medicare                                .27       2,100.40
+                                                                                                           Fed Social Sec                             1.15      10,500.00
+                                                                                                           WA FLI/EE                                   .11         900.25
+                                                                                                           WA MLI/EE                                   .05         450.10
+                                                                                                           WA WA INDUSTRIAL                            .00         150.00
+
+
+
+TOTAL:                                                                           .0              18.50     TOTAL:                                     5.78      24,301.25
+          BEFORE-TAX DEDUCTIONS                                        AFTER-TAX DEDUCTIONS                                         EMPLOYER PAID BENEFITS
+Description                                   Current      Description                                          Current Description                              Current
+                                                           Net Zero for EE Update                                 12.72 Vacation Hours Balance                      12.5
+                                                                                                                        Sick Leave Hours Balance                     9.5
+
+
+
+TOTAL:                                               .00   TOTAL:                                                  12.72 *TAXABLE:
+
+              TOTAL GROSS                      FED TAXABLE GROSS                        TOTAL TAXES                          TOTAL DEDUCTIONS                 NET PAY
+Current                    18.50                                         18.50                          5.78                                  12.72                   .00
+YTD                   160,500.00                                    150,200.00                     24,301.25                              19,800.00            116,398.75

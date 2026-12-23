@@ -14,6 +14,10 @@ const boeingFixture = fs.readFileSync(
   path.join(__dirname, 'fixtures', 'synthetic-boeing-peoplesoft.txt'),
   'utf8'
 );
+const offcycleFixture = fs.readFileSync(
+  path.join(__dirname, 'fixtures', 'synthetic-boeing-offcycle.txt'),
+  'utf8'
+);
 const addendumPage = [
   'ADDENDUM',
   'Advice Date:                                       11/26/2026',
@@ -77,6 +81,52 @@ describe('synthetic Boeing PeopleSoft pay stub parser', () => {
   it('parses the side-by-side Boeing PeopleSoft layout including .00 amounts', () => {
     const parsed = parsePaystubText(boeingFixture);
     assertBoeingParsed(parsed);
+  });
+
+  it('parses Check Date / Check # off-cycle stubs and leading-dot amounts', () => {
+    const parsed = parsePaystubText(offcycleFixture);
+    assert.equal(parsed.header.adviceDate, '2026-10-09');
+    assert.equal(parsed.header.payBeginDate, '2026-10-04');
+    assert.equal(parsed.header.payEndDate, '2026-10-04');
+    assert.equal(parsed.header.adviceNumber, '098765432');
+    assert.equal(parsed.current.totalGrossCents, 1850);
+    assert.equal(parsed.current.fedTaxableGrossCents, 1850);
+    assert.equal(parsed.current.totalTaxesCents, 578);
+    assert.equal(parsed.current.totalDeductionsCents, 1272);
+    assert.equal(parsed.current.netPayCents, 0);
+    assert.equal(parsed.current.fedWithholdingCents, 420);
+    assert.equal(parsed.current.fedSocialSecCents, 115);
+    assert.equal(parsed.current.fedMedicareCents, 27);
+    assert.equal(parsed.current.waFliEeCents, 11);
+    assert.equal(parsed.current.waMliEeCents, 5);
+    assert.equal(parsed.current.waIndustrialCents, 0);
+    assert.equal(parsed.ytd.fedWithholdingCents, 1020050);
+    assert.equal(parsed.ytd.fedMedicareCents, 210040);
+    assert.equal(parsed.ytd.waFliEeCents, 90025);
+    assert.equal(parsed.ytd.waMliEeCents, 45010);
+    assert.equal(parsed.ytd.waIndustrialCents, 15000);
+    assert.equal(parsed.ytd.netPayCents, 11639875);
+    assert.equal(Number.isInteger(parsed.current.fedMedicareCents), true);
+    assert.equal(Number.isInteger(parsed.current.netPayCents), true);
+    assert.equal(Number.isInteger(parsed.current.waIndustrialCents), true);
+  });
+
+  it('still prefers Advice Date and Advice # when both advice and check labels exist', () => {
+    const mixed = `${boeingFixture}\nCheck Date: 01/01/2099\nCheck #: 000000001\n`;
+    const parsed = parsePaystubText(mixed);
+    assertBoeingParsed(parsed);
+  });
+
+  it('parses a Check Date off-cycle PDF through pdftotext -layout', async () => {
+    const pdf = buildSimplePdf(offcycleFixture);
+    const text = await pdfToText(pdf);
+    const parsed = parsePaystubText(text);
+    assert.equal(parsed.header.adviceDate, '2026-10-09');
+    assert.equal(parsed.header.adviceNumber, '098765432');
+    assert.equal(parsed.current.fedWithholdingCents, 420);
+    assert.equal(parsed.current.fedMedicareCents, 27);
+    assert.equal(parsed.current.netPayCents, 0);
+    assert.equal(parsed.current.waIndustrialCents, 0);
   });
 
   it('keeps page 1 values when an ADDENDUM page repeats advice headers', () => {
