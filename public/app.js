@@ -1,7 +1,7 @@
 'use strict';
 
 const state = {
-  version: '0.1.1',
+  version: '0.2.0',
   year: 2026,
   mode: 'ytd',
   textSize: 'large',
@@ -9,6 +9,7 @@ const state = {
   current: null,
   preview: null,
   pendingPaycheck: null,
+  pendingBatch: null,
 };
 
 function $(id) {
@@ -372,18 +373,170 @@ function isPdfFile(file) {
   return name.endsWith('.pdf') || type === 'application/pdf';
 }
 
-async function parsePdf(file) {
-  showBanner('');
-  if (!file) throw new Error('Please choose a PDF pay stub.');
+function setParseProgress(message) {
+  const el = $('parse-progress');
+  if (!message) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  el.hidden = false;
+  el.textContent = message;
+  announce(message);
+}
+
+function hideBatchPreview() {
+  state.pendingBatch = null;
+  $('batch-panel').hidden = true;
+}
+
+function hideSinglePreview() {
+  state.pendingPaycheck = null;
+  $('preview-panel').hidden = true;
+}
+
+async function parseOnePdf(file) {
   if (!isPdfFile(file)) throw new Error('Please choose a PDF pay stub.');
-  if (file.size > 10 * 1024 * 1024) throw new Error('PDF is larger than 10 MB.');
-  announce('Parsing pay stub…');
+  if (file.size > 10 * 1024 * 1024) throw new Error(`${file.name || 'PDF'} is larger than 10 MB.`);
   const body = new FormData();
   body.append('file', file);
   body.append('year', String(state.year));
-  const result = await api(`/api/paystubs/parse?year=${state.year}`, { method: 'POST', body });
-  showPreview(result.paycheck, result.preview, result.parsed, result.warnings);
-  announce('Pay stub parsed');
+  return api(`/api/paystubs/parse?year=${state.year}`, { method: 'POST', body });
+}
+
+async function parsePdf(file) {
+  showBanner('');
+  hideBatchPreview();
+  if (!file) throw new Error('Please choose a PDF pay stub.');
+  setParseProgress('Parsing pay stub…');
+  try {
+    const result = await parseOnePdf(file);
+    showPreview(result.paycheck, result.preview, result.parsed, result.warnings);
+    announce('Pay stub parsed');
+  } finally {
+    setParseProgress('');
+  }
+}
+
+function batchSaveCount(items) {
+  return (items || []).filter((item) => item.include).length;
+}
+
+function renderBatchPreview(batch) {
+  state.pendingBatch = batch;
+  hideSinglePreview();
+  $('batch-panel').hidden = false;
+  const count = batchSaveCount(batch.items);
+  $('batch-readout').textContent =
+    count === 1 ? 'Review 1 paycheck before saving' : `Review ${count} paychecks before saving`;
+  $('save-batch').textContent = `Save All (${count} paycheck${count === 1 ? '' : 's'})`;
+  $('save-batch').disabled = count === 0;
+  const tbody = $('batch-table').querySelector('tbody');
+  tbody.innerHTML = batch.items
+    .map((item, index) => {
+      const paycheck = item.paycheck || {};
+      const notes = (item.warnings || []).map((warning) => warning.message).join(' ');
+      const disabled = item.status === 'Error' || item.duplicateAdvice ? 'disabled' : '';
+      return `<tr>
+        <td data-label="Include"><input type="checkbox" data-batch-include="${index}" ${item.include ? 'checked' : ''} ${disabled}></td>
+        <td data-label="Date">${escapeHtml(paycheck.adviceDate || '—')}</td>
+        <td data-label="Advice #">${escapeHtml(paycheck.adviceNumber || '—')}</td>
+        <td data-label="Gross">${paycheck.grossCents || paycheck.grossCents === 0 ? formatCents(paycheck.grossCents) : '—'}</td>
+        <td data-label="Fed Taxable">${paycheck.fedTaxableCents || paycheck.fedTaxableCents === 0 ? formatCents(paycheck.fedTaxableCents) : '—'}</td>
+        <td data-label="Fed Withheld">${paycheck.fedWithheldCents || paycheck.fedWithheldCents === 0 ? formatCents(paycheck.fedWithheldCents) : '—'}</td>
+        <td data-label="OT Premium">${formatCents(paycheck.displayOtPremiumCents || 0)}</td>
+        <td class="batch-status" data-label="Status">${escapeHtml(item.status)}${notes ? `<span class="batch-note">${escapeHtml(notes)}</span>` : ''}</td>
+      </tr>`;
+    })
+    .join('');
+  const warnEl = $('batch-warnings');
+  const warningNotes = batch.items.flatMap((item) =>
+    (item.warnings || []).filter((warning) => item.include && warning.field !== 'Advice #')
+  );
+  if (warningNotes.length) {
+    warnEl.hidden = false;
+    warnEl.innerHTML = warningNotes.map((warning) => `<div>${escapeHtml(warning.message)}</div>`).join('');
+  } else {
+    warnEl.hidden = true;
+    warnEl.innerHTML = '';
+  }
+}
+
+async function refreshBatchPreview(items) {
+  const batch = await api('/api/paystubs/batch-preview', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ year: state.year, items }),
+  });
+  renderBatchPreview(batch);
+}
+
+async function parsePdfBatch(files) {
+  showBanner('');
+  hideSinglePreview();
+  const pdfs = files.filter(isPdfFile);
+  if (!pdfs.length) throw new Error('Please choose one or more PDF pay stubs.');
+  if (pdfs.length === 1) {
+    await parsePdf(pdfs[0]);
+    return;
+  }
+  const items = [];
+  try {
+    for (let i = 0; i < pdfs.length; i += 1) {
+      setParseProgress(`Parsing ${i + 1} of ${pdfs.length}…`);
+      const file = pdfs[i];
+      try {
+        const result = await parseOnePdf(file);
+        items.push({
+          filename: file.name,
+          parsed: result.parsed,
+          paycheck: result.paycheck,
+          year: result.year,
+        });
+      } catch (err) {
+        items.push({ filename: file.name, error: err.message, include: false });
+      }
+    }
+    setParseProgress(`Checking ${items.length} pay stubs…`);
+    await refreshBatchPreview(items);
+    announce(`Parsed ${pdfs.length} pay stubs`);
+  } finally {
+    setParseProgress('');
+  }
+}
+
+async function saveBatch() {
+  if (!state.pendingBatch) return;
+  const selected = state.pendingBatch.items.filter((item) => item.include && item.paycheck);
+  if (!selected.length) return;
+  try {
+    let saveYear = state.year;
+    for (const item of selected) {
+      const paycheck = item.paycheck;
+      saveYear = Number(paycheck.year || saveYear);
+      await api(`/api/years/${saveYear}/paychecks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...paycheck,
+          savedCents: paycheck.savedCents || (item.preview && item.preview.recommendedSetAsideCents) || 0,
+        }),
+      });
+    }
+    hideBatchPreview();
+    announce(`Saved ${selected.length} paychecks`);
+    if (saveYear !== state.year) {
+      state.year = saveYear;
+      await api('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ selectedYear: saveYear }),
+      });
+    }
+    await refresh();
+  } catch (err) {
+    showBanner(err.message);
+  }
 }
 
 async function savePaycheck(event) {
@@ -547,15 +700,33 @@ function bind() {
   $('manual-form').addEventListener('submit', previewManual);
   $('save-form').addEventListener('submit', savePaycheck);
   $('clear-preview').addEventListener('click', () => {
-    state.pendingPaycheck = null;
-    $('preview-panel').hidden = true;
+    hideSinglePreview();
+  });
+  $('save-batch').addEventListener('click', saveBatch);
+  $('clear-batch').addEventListener('click', hideBatchPreview);
+  $('batch-table').addEventListener('change', async (event) => {
+    const input = event.target;
+    if (!(input instanceof HTMLInputElement) || !input.dataset.batchInclude || !state.pendingBatch) return;
+    const items = state.pendingBatch.items.map((item, index) => ({
+      filename: item.filename,
+      parsed: item.parsed,
+      paycheck: item.paycheck,
+      year: item.year,
+      error: item.error,
+      include: index === Number(input.dataset.batchInclude) ? input.checked : item.include,
+    }));
+    try {
+      await refreshBatchPreview(items);
+    } catch (err) {
+      showBanner(err.message);
+    }
   });
 
   const dropzone = $('dropzone');
   $('pdf-input').addEventListener('change', async (event) => {
-    const file = event.target.files && event.target.files[0];
+    const files = event.target.files ? Array.from(event.target.files) : [];
     try {
-      if (file) await parsePdf(file);
+      if (files.length) await parsePdfBatch(files);
     } catch (err) {
       showBanner(err.message);
     } finally {
@@ -575,10 +746,10 @@ function bind() {
     });
   });
   dropzone.addEventListener('drop', async (event) => {
-    const file = event.dataTransfer.files && event.dataTransfer.files[0];
-    if (file) {
+    const files = event.dataTransfer.files ? Array.from(event.dataTransfer.files) : [];
+    if (files.length) {
       try {
-        await parsePdf(file);
+        await parsePdfBatch(files);
       } catch (err) {
         showBanner(err.message);
       }

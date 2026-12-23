@@ -25,7 +25,7 @@ Runtime configuration:
 
 The process entry point is `node server.js` at the repository root, matching a systemd `ExecStart=/usr/bin/node /opt/taxes/server.js`.
 
-Open `http://127.0.0.1:3000`. Drop a pay stub PDF or enter Fed Taxable / Fed Withheld, then save the recommended savings amount.
+Open `http://127.0.0.1:3000`. Drop one pay stub PDF or a batch of PDFs, or enter Fed Taxable / Fed Withheld, then save the recommended savings amount. A multi-PDF drop is previewed in Advice Date order and is saved only after confirmation.
 
 ## Adding a tax-year JSON config
 
@@ -41,6 +41,6 @@ If a year is added before its JSON file exists, the app clones the latest availa
 
 Set `HOST`, `PORT`, and `DATA_DIR` in the unit file. Schema migrations are additive and run on startup; they never wipe the SQLite database.
 
-Pay-stub parsing writes the uploaded PDF to a temporary file under `DATA_DIR/tmp`, runs `pdftotext -layout`, and removes the temp directory in `finally`. Stdin extraction (`pdftotext -layout - -`) is the fallback if the temp file cannot be used. Temporary files stay under `DATA_DIR` so the app can run with systemd `ProtectSystem=strict` when only `DATA_DIR` is writable (`ReadWritePaths=/var/lib/taxes`). `POST /api/paystubs/parse` accepts multipart form uploads and raw `application/pdf` bodies up to 10 MB.
+Pay-stub parsing writes the uploaded PDF to a temporary file under `DATA_DIR/tmp`, runs `pdftotext -layout`, and removes the temp directory in `finally`. Stdin extraction (`pdftotext -layout - -`) is the fallback if the temp file cannot be used. Temporary files stay under `DATA_DIR` so the app can run with systemd `ProtectSystem=strict` when only `DATA_DIR` is writable (`ReadWritePaths=/var/lib/taxes`). `POST /api/paystubs/parse` accepts multipart form uploads and raw `application/pdf` bodies up to 10 MB. `POST /api/paystubs/batch-preview` sorts parsed stubs by Advice Date and Advice #, flags duplicate Advice # values, and runs the YTD cross-check in chronological order.
 
 There are no native npm build dependencies. SQLite comes from Node 22's built-in `node:sqlite`.

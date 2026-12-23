@@ -11,8 +11,10 @@ const {
   computeYearPicture,
   serializePicture,
   previewPaycheckSetAside,
+  qualifiedOvertimePremium,
 } = require('./src/tax-engine');
 const { parsePaystubText, ytdCrossCheck } = require('./src/paystub-parser');
+const { preparePaystubBatch } = require('./src/paystub-batch');
 const { pdfToText } = require('./src/pdf');
 const { importSpreadsheetRows } = require('./src/spreadsheetml');
 const { parseMoneyToCents, parsePercentToRate, toSafeNumber } = require('./src/money');
@@ -167,13 +169,25 @@ function paycheckFromBody(body) {
   };
 }
 
-function previewSetAside(db, year, paycheck) {
+function displayOtPremiumCents(paycheck) {
+  if ((paycheck.otPremiumCents || 0) > 0) return paycheck.otPremiumCents;
+  return toSafeNumber(
+    qualifiedOvertimePremium(paycheck.overtimeCents || 0, paycheck.doubleTimeCents || 0, null)
+  );
+}
+
+function previewSetAside(db, year, paycheck, extraPaychecks = []) {
   const bundle = dbApi.loadYearBundle(db, year);
   const { config } = resolveTaxYearConfig(year);
+  const priorPaychecks = [...bundle.paychecks, ...extraPaychecks];
   const without = computeYearPicture({
     config,
     mode: 'ytd',
-    ...bundle,
+    yearSettings: bundle.yearSettings,
+    paychecks: priorPaychecks,
+    deductions: bundle.deductions,
+    otherItems: bundle.otherItems,
+    quarterly: bundle.quarterly,
     asOfDate: todayIso(),
   });
   const hypothetical = {
@@ -186,7 +200,7 @@ function previewSetAside(db, year, paycheck) {
     config,
     mode: 'ytd',
     yearSettings: bundle.yearSettings,
-    paychecks: [...bundle.paychecks, hypothetical],
+    paychecks: [...priorPaychecks, hypothetical],
     deductions: bundle.deductions,
     otherItems: bundle.otherItems,
     quarterly: bundle.quarterly,
@@ -572,7 +586,7 @@ async function handleApi(db, req, res, url, dataDir) {
       const preview = previewSetAside(db, year, paycheck);
       sendJson(res, 200, {
         parsed,
-        paycheck,
+        paycheck: { ...paycheck, displayOtPremiumCents: displayOtPremiumCents(paycheck) },
         year,
         duplicateAdvice: Boolean(duplicate),
         warnings,
@@ -582,6 +596,55 @@ async function handleApi(db, req, res, url, dataDir) {
     } catch (err) {
       sendJson(res, err.status || 400, { error: err.message || 'Could not parse this pay stub PDF.' });
     }
+    return;
+  }
+
+  if (method === 'POST' && pathname === '/api/paystubs/batch-preview') {
+    const body = parseJsonBody(await readBody(req));
+    const items = Array.isArray(body.items) ? body.items : [];
+    if (!items.length) {
+      sendJson(res, 400, { error: 'At least one parsed pay stub is required' });
+      return;
+    }
+    const years = new Set();
+    for (const item of items) {
+      const year = Number((item.paycheck && item.paycheck.year) || item.year || body.year);
+      if (Number.isInteger(year)) years.add(year);
+    }
+    const existingByYear = {};
+    for (const year of years) {
+      if (!dbApi.getTaxYear(db, year)) dbApi.createTaxYear(db, year);
+      existingByYear[year] = dbApi.listPaychecks(db, year);
+    }
+    const prepared = preparePaystubBatch(items, existingByYear);
+    const priorByYear = {};
+    const previewed = prepared.map((item) => {
+      const paycheck = item.paycheck
+        ? { ...item.paycheck, displayOtPremiumCents: displayOtPremiumCents(item.paycheck) }
+        : null;
+      if (!item.include || !paycheck) {
+        return { ...item, paycheck, preview: null };
+      }
+      const year = Number(paycheck.year);
+      if (!priorByYear[year]) priorByYear[year] = [];
+      const preview = previewSetAside(db, year, paycheck, priorByYear[year]);
+      const savedPaycheck = {
+        ...paycheck,
+        id: -1 * (priorByYear[year].length + 1),
+        year,
+        savedCents: preview.recommendedSetAsideCents,
+      };
+      priorByYear[year].push(savedPaycheck);
+      return {
+        ...item,
+        paycheck: { ...paycheck, savedCents: preview.recommendedSetAsideCents },
+        preview,
+      };
+    });
+    sendJson(res, 200, {
+      items: previewed,
+      saveCount: previewed.filter((item) => item.include).length,
+    });
     return;
   }
 
