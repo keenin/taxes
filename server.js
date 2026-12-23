@@ -12,6 +12,7 @@ const {
   serializePicture,
   previewPaycheckSetAside,
   qualifiedOvertimePremium,
+  paycheckColumnTotals,
 } = require('./src/tax-engine');
 const { parsePaystubText, ytdCrossCheck } = require('./src/paystub-parser');
 const { preparePaystubBatch } = require('./src/paystub-batch');
@@ -363,7 +364,17 @@ async function handleApi(db, req, res, url, dataDir) {
     }
 
     if (method === 'GET' && rest === 'paychecks') {
-      sendJson(res, 200, { paychecks: dbApi.listPaychecks(db, year) });
+      const paychecks = dbApi.listPaychecks(db, year);
+      const totals = paycheckColumnTotals(paychecks);
+      sendJson(res, 200, {
+        paychecks,
+        totals: {
+          fedTaxableCents: toSafeNumber(totals.fedTaxableCents),
+          fedWithheldCents: toSafeNumber(totals.fedWithheldCents),
+          grossCents: toSafeNumber(totals.grossCents),
+          savedCents: toSafeNumber(totals.savedCents),
+        },
+      });
       return;
     }
 

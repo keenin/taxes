@@ -1,7 +1,7 @@
 'use strict';
 
 const state = {
-  version: '0.2.1',
+  version: '0.2.2',
   year: 2026,
   mode: 'ytd',
   textSize: 'large',
@@ -131,6 +131,8 @@ function nextQuarter(picture) {
 
 function renderStatus() {
   const picture = state.current.picture;
+  $('gross-taxable-income').textContent = formatCents(picture.grossTaxableIncomeCents);
+  $('taxable-after-deductions').textContent = `After deductions ${formatCents(picture.taxableIncomeCents)}`;
   $('bucket-balance').textContent = formatCents(picture.savingsBucketCents);
   const owed = picture.taxesStillOwedCents > 0 ? picture.taxesStillOwedCents : 0;
   const ahead = picture.savingsBucketCents - owed;
@@ -164,6 +166,16 @@ function typeLabel(type) {
 function renderPaychecks() {
   const tbody = $('paychecks-table').querySelector('tbody');
   const rows = state.current.paychecks;
+  const totals = (state.current.picture && state.current.picture.paycheckTotals) || {
+    fedTaxableCents: 0,
+    fedWithheldCents: 0,
+    grossCents: 0,
+    savedCents: 0,
+  };
+  $('paychecks-total-taxable').textContent = formatCents(totals.fedTaxableCents);
+  $('paychecks-total-withheld').textContent = formatCents(totals.fedWithheldCents);
+  $('paychecks-total-gross').textContent = formatCents(totals.grossCents);
+  $('paychecks-total-saved').textContent = formatCents(totals.savedCents);
   if (!rows.length) {
     tbody.innerHTML = '<tr><td colspan="7">No paychecks logged yet.</td></tr>';
     return;

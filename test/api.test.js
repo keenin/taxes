@@ -30,7 +30,7 @@ describe('HTTP API', () => {
     const res = await fetch(`${base}/health`);
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.deepEqual(body, { status: 'ok', version: '0.2.1' });
+    assert.deepEqual(body, { status: 'ok', version: '0.2.2' });
   });
 
   it('serves the main page', async () => {
@@ -38,7 +38,12 @@ describe('HTTP API', () => {
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.match(html, /Drop Pay Stub PDF/);
-    assert.match(html, /Version 0.2.1/);
+    assert.match(html, /Version 0.2.2/);
+    assert.match(html, /Total Taxable Income/);
+    assert.match(html, /id="gross-taxable-income"/);
+    assert.match(html, /id="taxable-after-deductions"/);
+    assert.match(html, /<tfoot>/);
+    assert.match(html, /id="paychecks-total-taxable"/);
     assert.match(html, /<th>File<\/th>/);
     assert.match(html, /accept="\.pdf,application\/pdf"/);
     assert.match(html, /multiple/);
@@ -251,5 +256,109 @@ describe('HTTP API', () => {
     assert.equal(errorRow.status, 'Error');
     assert.equal(errorRow.include, false);
     assert.equal(errorRow.filename, 'unknown-format.pdf');
+  });
+
+  it('returns zero taxable income and paycheck totals for an empty year', async () => {
+    const year = await fetch(`${base}/api/years/2027?mode=ytd`);
+    assert.equal(year.status, 200);
+    const bundle = await year.json();
+    assert.equal(bundle.paychecks.length, 0);
+    assert.equal(bundle.picture.grossTaxableIncomeCents, 0);
+    assert.equal(bundle.picture.taxableIncomeCents, 0);
+    assert.deepEqual(bundle.picture.paycheckTotals, {
+      fedTaxableCents: 0,
+      fedWithheldCents: 0,
+      grossCents: 0,
+      savedCents: 0,
+    });
+
+    const listed = await fetch(`${base}/api/years/2027/paychecks`);
+    assert.equal(listed.status, 200);
+    const paychecksBody = await listed.json();
+    assert.deepEqual(paychecksBody.paychecks, []);
+    assert.deepEqual(paychecksBody.totals, bundle.picture.paycheckTotals);
+  });
+
+  it('returns YTD and Projected taxable income plus exact paycheck totals', async () => {
+    const first = await fetch(`${base}/api/years/2027/paychecks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        adviceDate: '2027-01-15',
+        fedTaxableCents: 2000000,
+        fedWithheldCents: 280000,
+        grossCents: 2100000,
+        otPremiumCents: 90000,
+        savedCents: 80000,
+      }),
+    });
+    assert.equal(first.status, 201);
+    const second = await fetch(`${base}/api/years/2027/paychecks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        adviceDate: '2027-01-29',
+        fedTaxableCents: 2050000,
+        fedWithheldCents: 290000,
+        grossCents: 2150000,
+        otPremiumCents: 60000,
+        savedCents: 82000,
+      }),
+    });
+    assert.equal(second.status, 201);
+
+    const interest = await fetch(`${base}/api/years/2027/other-items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        date: '2027-02-01',
+        type: 'interest',
+        amountCents: 25000,
+      }),
+    });
+    assert.equal(interest.status, 201);
+    const otherIncome = await fetch(`${base}/api/years/2027/other-items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        date: '2027-02-02',
+        type: 'other_income',
+        amountCents: 75000,
+      }),
+    });
+    assert.equal(otherIncome.status, 201);
+
+    const settings = await fetch(`${base}/api/years/2027`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ payPeriodsPerYear: 4 }),
+    });
+    assert.equal(settings.status, 200);
+
+    const ytdRes = await fetch(`${base}/api/years/2027?mode=ytd`);
+    const ytd = await ytdRes.json();
+    assert.equal(ytd.picture.mode, 'ytd');
+    assert.equal(ytd.picture.grossTaxableIncomeCents, 4150000);
+    assert.equal(ytd.picture.overtimeDeductionCents, 150000);
+    assert.equal(ytd.picture.taxableIncomeCents, 2340000);
+    assert.deepEqual(ytd.picture.paycheckTotals, {
+      fedTaxableCents: 4050000,
+      fedWithheldCents: 570000,
+      grossCents: 4250000,
+      savedCents: 162000,
+    });
+
+    const projectedRes = await fetch(`${base}/api/years/2027?mode=projected`);
+    const projected = await projectedRes.json();
+    assert.equal(projected.picture.mode, 'projected');
+    assert.equal(projected.picture.grossTaxableIncomeCents, 8200000);
+    assert.equal(projected.picture.overtimeDeductionCents, 300000);
+    assert.equal(projected.picture.taxableIncomeCents, 6240000);
+    assert.deepEqual(projected.picture.paycheckTotals, ytd.picture.paycheckTotals);
+
+    const listed = await fetch(`${base}/api/years/2027/paychecks`);
+    const paychecksBody = await listed.json();
+    assert.equal(paychecksBody.paychecks.length, 2);
+    assert.deepEqual(paychecksBody.totals, ytd.picture.paycheckTotals);
   });
 });

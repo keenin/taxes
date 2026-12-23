@@ -248,6 +248,16 @@ function sumField(rows, field) {
   return total;
 }
 
+function paycheckColumnTotals(paychecks) {
+  const rows = paychecks || [];
+  return {
+    fedTaxableCents: sumField(rows, 'fedTaxableCents'),
+    fedWithheldCents: sumField(rows, 'fedWithheldCents'),
+    grossCents: sumField(rows, 'grossCents'),
+    savedCents: sumField(rows, 'savedCents'),
+  };
+}
+
 function projectRemaining({
   paychecks,
   payPeriodsPerYear,
@@ -405,6 +415,7 @@ function computeYearPicture(input) {
   }
 
   const totalIncome = wagesTaxable + interest + otherIncome;
+  const paycheckTotals = paycheckColumnTotals(paychecks);
   const agi = clampNonNegative(totalIncome - adjustments);
   const magi = agi;
 
@@ -508,6 +519,8 @@ function computeYearPicture(input) {
     medicareWagesCents: medicareWages,
     interestCents: interest,
     otherIncomeCents: otherIncome,
+    grossTaxableIncomeCents: totalIncome,
+    paycheckTotals,
     adjustmentsCents: adjustments,
     creditsCents: credits,
     creditedInterestCents: creditedInterest,
@@ -637,6 +650,7 @@ module.exports = {
   savingsBucket,
   taxesStillOwed,
   projectRemaining,
+  paycheckColumnTotals,
   computeYearPicture,
   serializePicture,
   previewPaycheckSetAside,

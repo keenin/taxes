@@ -18,6 +18,7 @@ const {
   savingsBucket,
   taxesStillOwed,
   computeYearPicture,
+  paycheckColumnTotals,
 } = require('../src/tax-engine');
 
 const y2026 = loadTaxYearConfig(2026);
@@ -264,7 +265,172 @@ describe('year picture', () => {
     });
     assert.equal(picture.paycheckCount, 30);
     assert.equal(picture.wagesTaxableCents, 12000000n);
+    assert.equal(picture.grossTaxableIncomeCents, 12000000n);
     assert.equal(picture.standardDeductionCents, 1610000n);
+    assert.equal(picture.taxableIncomeCents, 10390000n);
+    assert.equal(picture.paycheckTotals.fedTaxableCents, 12000000n);
+    assert.equal(picture.paycheckTotals.fedWithheldCents, 1200000n);
+    assert.equal(picture.paycheckTotals.grossCents, 12000000n);
+    assert.equal(picture.paycheckTotals.savedCents, 600000n);
     assert.ok(picture.totalFederalLiabilityCents > 0n);
+  });
+});
+
+function yearSettings(overrides = {}) {
+  return {
+    year: 2026,
+    estimatedRate: 18000,
+    estimatedDeductionCents: 0,
+    priorYearTaxCents: 0,
+    priorYearAgiOver150k: false,
+    payPeriodsPerYear: 4,
+    remainingTaxableOverrideCents: null,
+    salesTaxTableCents: 174600,
+    useSalesTaxTable: true,
+    waPfmlRate: 807,
+    ...overrides,
+  };
+}
+
+function paycheck(overrides = {}) {
+  return {
+    adviceDate: '2026-01-16',
+    grossCents: 0,
+    fedTaxableCents: 0,
+    fedWithheldCents: 0,
+    fedAddlMedCents: 0,
+    overtimeCents: 0,
+    doubleTimeCents: 0,
+    otPremiumCents: 0,
+    savedCents: 0,
+    fedSocialSecCents: 0,
+    fedMedicareCents: 0,
+    waFliEeCents: 0,
+    waMliEeCents: 0,
+    waIndustrialCents: 0,
+    ...overrides,
+  };
+}
+
+describe('taxable income summary and paycheck totals', () => {
+  it('returns zero taxable income and paycheck totals when no paychecks are logged', () => {
+    const ytd = computeYearPicture({
+      config: y2026,
+      mode: 'ytd',
+      paychecks: [],
+      deductions: [],
+      otherItems: [],
+      quarterly: [],
+      yearSettings: yearSettings(),
+      asOfDate: '2026-12-23',
+    });
+    const projected = computeYearPicture({
+      config: y2026,
+      mode: 'projected',
+      paychecks: [],
+      deductions: [],
+      otherItems: [],
+      quarterly: [],
+      yearSettings: yearSettings(),
+      asOfDate: '2026-12-23',
+    });
+    assert.equal(ytd.grossTaxableIncomeCents, 0n);
+    assert.equal(ytd.taxableIncomeCents, 0n);
+    assert.equal(projected.grossTaxableIncomeCents, 0n);
+    assert.equal(projected.taxableIncomeCents, 0n);
+    assert.deepEqual(ytd.paycheckTotals, {
+      fedTaxableCents: 0n,
+      fedWithheldCents: 0n,
+      grossCents: 0n,
+      savedCents: 0n,
+    });
+    assert.deepEqual(paycheckColumnTotals([]), ytd.paycheckTotals);
+  });
+
+  it('sums multi-paycheck wages, other income, and overtime deduction for YTD and Projected', () => {
+    const paychecks = [
+      paycheck({
+        adviceDate: '2026-01-16',
+        grossCents: 2100000,
+        fedTaxableCents: 2000000,
+        fedWithheldCents: 280000,
+        savedCents: 80000,
+        otPremiumCents: 90000,
+      }),
+      paycheck({
+        adviceDate: '2026-01-30',
+        grossCents: 2150000,
+        fedTaxableCents: 2050000,
+        fedWithheldCents: 290000,
+        savedCents: 82000,
+        otPremiumCents: 60000,
+      }),
+    ];
+    const otherItems = [
+      { type: 'interest', amountCents: 25000, creditToSavingsBucket: false },
+      { type: 'other_income', amountCents: 75000 },
+    ];
+    const ytd = computeYearPicture({
+      config: y2026,
+      mode: 'ytd',
+      paychecks,
+      deductions: [],
+      otherItems,
+      quarterly: [],
+      yearSettings: yearSettings(),
+      asOfDate: '2026-12-23',
+    });
+    const projected = computeYearPicture({
+      config: y2026,
+      mode: 'projected',
+      paychecks,
+      deductions: [],
+      otherItems,
+      quarterly: [],
+      yearSettings: yearSettings(),
+      asOfDate: '2026-12-23',
+    });
+
+    assert.equal(ytd.wagesTaxableCents, 4050000n);
+    assert.equal(ytd.grossTaxableIncomeCents, 4150000n);
+    assert.equal(ytd.overtimeDeductionCents, 150000n);
+    assert.equal(ytd.effectiveDeductionCents, 1610000n);
+    assert.equal(ytd.taxableIncomeCents, 2390000n);
+    assert.deepEqual(ytd.paycheckTotals, {
+      fedTaxableCents: 4050000n,
+      fedWithheldCents: 570000n,
+      grossCents: 4250000n,
+      savedCents: 162000n,
+    });
+
+    assert.equal(projected.wagesTaxableCents, 8100000n);
+    assert.equal(projected.grossTaxableIncomeCents, 8200000n);
+    assert.equal(projected.overtimeDeductionCents, 300000n);
+    assert.equal(projected.taxableIncomeCents, 6290000n);
+    assert.deepEqual(projected.paycheckTotals, ytd.paycheckTotals);
+  });
+
+  it('floors taxable income after deductions at zero', () => {
+    const picture = computeYearPicture({
+      config: y2026,
+      mode: 'ytd',
+      paychecks: [
+        paycheck({
+          grossCents: 420000,
+          fedTaxableCents: 400000,
+          fedWithheldCents: 50000,
+          savedCents: 20000,
+          otPremiumCents: 30000,
+        }),
+      ],
+      deductions: [],
+      otherItems: [{ type: 'other_income', amountCents: 12500 }],
+      quarterly: [],
+      yearSettings: yearSettings(),
+      asOfDate: '2026-12-23',
+    });
+    assert.equal(picture.grossTaxableIncomeCents, 412500n);
+    assert.equal(picture.overtimeDeductionCents, 30000n);
+    assert.equal(picture.taxableIncomeCents, 0n);
   });
 });

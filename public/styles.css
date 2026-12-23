@@ -291,6 +291,17 @@ th, td {
   vertical-align: top;
 }
 th { color: var(--muted); font-weight: 600; }
+#paychecks-table th:nth-child(n+3):nth-child(-n+6),
+#paychecks-table td:nth-child(n+3):nth-child(-n+6) {
+  white-space: nowrap;
+}
+#paychecks-table tfoot th,
+#paychecks-table tfoot td {
+  font-weight: 700;
+  color: var(--ink);
+  border-top: 2px solid var(--line);
+  border-bottom: 0;
+}
 
 .compare-bar {
   display: grid;
