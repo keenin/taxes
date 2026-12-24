@@ -24,6 +24,8 @@ const INTEGER_FIELDS = [
   'waCaresRate',
   'waPfmlEmployeeRate',
   'salesTaxTableCents',
+  'charitableAgiFloorRate',
+  'charitableAgiCapRate',
   'safeHarborCurrentYearRate',
   'safeHarborPriorYearRate',
   'safeHarborPriorYearHighAgiRate',

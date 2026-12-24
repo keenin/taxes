@@ -28,6 +28,8 @@
   "waCaresRate": 580,
   "waPfmlEmployeeRate": 807,
   "salesTaxTableCents": 174600,
+  "charitableAgiFloorRate": 500,
+  "charitableAgiCapRate": 60000,
   "safeHarborCurrentYearRate": 90000,
   "safeHarborPriorYearRate": 100000,
   "safeHarborPriorYearHighAgiRate": 110000,

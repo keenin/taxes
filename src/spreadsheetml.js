@@ -124,6 +124,7 @@ function importSpreadsheetRows(xml) {
         if (categoryRaw.includes('mortgage')) category = 'mortgage_interest';
         else if (categoryRaw.includes('property')) category = 'property_tax';
         else if (categoryRaw.includes('sales')) category = 'sales_tax';
+        else if (categoryRaw.includes('charit') || categoryRaw.includes('tith')) category = 'charitable';
         deductions.push({
           date,
           category,

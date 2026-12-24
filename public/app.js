@@ -1,12 +1,13 @@
 'use strict';
 
 const state = {
-  version: '0.3.0',
+  version: '0.4.0',
   year: 2026,
   mode: 'ytd',
   textSize: 'large',
   years: [],
   current: null,
+  deductionFilter: 'all',
   preview: null,
   pendingPaycheck: null,
   pendingBatch: null,
@@ -150,6 +151,7 @@ function categoryLabel(category) {
     mortgage_interest: 'Mortgage interest',
     property_tax: 'Property tax',
     sales_tax: 'Sales tax',
+    charitable: 'Charitable / Tithing',
     other: 'Other',
   }[category] || category;
 }
@@ -233,25 +235,46 @@ function renderDeductions() {
   $('estimated-deduction').value = centsInput(state.current.yearSettings.estimatedDeductionCents);
   $('sales-table').checked = Boolean(state.current.yearSettings.useSalesTaxTable);
   $('sales-logged').checked = !state.current.yearSettings.useSalesTaxTable;
+  $('ded-filter').value = state.deductionFilter;
+
+  const floorRate = formatRate(picture.charitableAgiFloorRate);
+  const capNote = picture.charitableCapApplied
+    ? `<p class="hint">The ${formatRate(picture.charitableAgiCapRate)} of AGI cash contribution cap limited the Schedule A amount to ${formatCents(picture.charitableCapCents)}.</p>`
+    : `<p class="hint">Cash contributions are also limited to ${formatRate(picture.charitableAgiCapRate)} of AGI (${formatCents(picture.charitableCapCents)}).</p>`;
+  $('charitable-summary').innerHTML = `
+    <h3>Charitable / Tithing</h3>
+    <div class="form1040-lines">
+      ${form1040Line('Charitable / Tithing paid', formatCents(picture.charitablePaidCents))}
+      ${form1040Line(`${floorRate} of AGI floor`, formatCents(picture.charitableFloorCents))}
+      ${form1040Line('Deductible amount allowed on Schedule A', formatCents(picture.charitableAllowedCents), 'total')}
+    </div>
+    ${capNote}
+  `;
 
   const tbody = $('deductions-table').querySelector('tbody');
-  const rows = state.current.deductions;
+  const rows = state.current.deductions.filter(
+    (d) => state.deductionFilter === 'all' || d.category === state.deductionFilter
+  );
   tbody.innerHTML = rows.length
     ? rows
         .map(
           (d) => `<tr>
-            <td>${escapeHtml(d.date)}</td>
-            <td>${escapeHtml(categoryLabel(d.category))}</td>
-            <td>${formatCents(d.amountCents)}</td>
-            <td>${escapeHtml(d.note || '')}</td>
-            <td>
+            <td data-label="Date">${escapeHtml(d.date)}</td>
+            <td data-label="Category">${escapeHtml(categoryLabel(d.category))}</td>
+            <td data-label="Amount">${formatCents(d.amountCents)}</td>
+            <td data-label="Note">${escapeHtml(d.note || '—')}</td>
+            <td data-label="Actions">
               <button type="button" data-edit-deduction="${d.id}">Edit</button>
               <button type="button" data-del-deduction="${d.id}">Delete</button>
             </td>
           </tr>`
         )
         .join('')
-    : '<tr><td colspan="5">No deductions logged yet.</td></tr>';
+    : `<tr><td colspan="5">${
+        state.current.deductions.length
+          ? 'No deductions match this category filter.'
+          : 'No deductions logged yet.'
+      }</td></tr>`;
 
   const otherBody = $('other-table').querySelector('tbody');
   const others = state.current.otherItems;
@@ -259,12 +282,12 @@ function renderDeductions() {
     ? others
         .map(
           (item) => `<tr>
-            <td>${escapeHtml(item.date)}</td>
-            <td>${escapeHtml(typeLabel(item.type))}</td>
-            <td>${formatCents(item.amountCents)}</td>
-            <td>${escapeHtml(item.note || '')}</td>
-            <td>${item.creditToSavingsBucket ? 'Yes' : '—'}</td>
-            <td>
+            <td data-label="Date">${escapeHtml(item.date)}</td>
+            <td data-label="Type">${escapeHtml(typeLabel(item.type))}</td>
+            <td data-label="Amount">${formatCents(item.amountCents)}</td>
+            <td data-label="Note">${escapeHtml(item.note || '—')}</td>
+            <td data-label="Bucket">${item.creditToSavingsBucket ? 'Yes' : '—'}</td>
+            <td data-label="Actions">
               <button type="button" data-edit-other="${item.id}">Edit</button>
               <button type="button" data-del-other="${item.id}">Delete</button>
             </td>
@@ -321,10 +344,10 @@ function renderForm1040() {
   const bracketRows = (f.bracketSlices || [])
     .map(
       (slice) => `<tr>
-        <td>${escapeHtml(bracketRangeLabel(slice))}</td>
-        <td>${formatCents(slice.taxedCents)}</td>
-        <td>${formatRate(slice.rate)}</td>
-        <td>${formatCents(slice.taxCents)}</td>
+        <td data-label="Bracket range">${escapeHtml(bracketRangeLabel(slice))}</td>
+        <td data-label="Dollars taxed">${formatCents(slice.taxedCents)}</td>
+        <td data-label="Rate">${formatRate(slice.rate)}</td>
+        <td data-label="Tax">${formatCents(slice.taxCents)}</td>
       </tr>`
     )
     .join('');
@@ -364,6 +387,17 @@ function renderForm1040() {
         ${form1040Line('SALT paid (property + sales)', formatCents(f.saltPaidCents))}
         ${form1040Line('SALT cap', formatCents(f.saltCapCents))}
         ${form1040Line('SALT allowed', formatCents(f.saltAllowedCents))}
+        ${form1040Line('Charitable / Tithing paid', formatCents(f.charitablePaidCents))}
+        ${form1040Line(`Minus ${formatRate(f.charitableAgiFloorRate)} of AGI floor`, formatCents(f.charitableFloorCents))}
+        ${form1040Line('Charitable / Tithing allowed on Schedule A', formatCents(f.charitableAllowedCents))}
+        ${
+          f.charitableCapApplied
+            ? form1040Line(
+                `${formatRate(f.charitableAgiCapRate)} of AGI cash cap applied`,
+                formatCents(f.charitableCapCents)
+              )
+            : ''
+        }
         ${form1040Line('Other itemized deductions', formatCents(f.otherItemizedCents))}
         ${form1040Line('Schedule A itemized total', formatCents(f.itemizedCents), 'total')}
       </div>
@@ -409,7 +443,7 @@ function renderForm1040() {
           <tfoot>
             <tr>
               <th colspan="3" scope="row">Regular federal income tax</th>
-              <td>${formatCents(f.bracketTaxTotalCents)}</td>
+              <td data-label="Tax">${formatCents(f.bracketTaxTotalCents)}</td>
             </tr>
           </tfoot>
         </table>
@@ -805,10 +839,20 @@ async function saveSettings(event) {
 function openEdit(title, fields, onSave) {
   $('edit-title').textContent = title;
   $('edit-fields').innerHTML = fields
-    .map(
-      (f) => `<div class="field"><label for="edit-${f.name}">${escapeHtml(f.label)}</label>
-        <input id="edit-${f.name}" name="${escapeHtml(f.name)}" type="${f.type || 'text'}" value="${escapeHtml(f.value || '')}"></div>`
-    )
+    .map((f) => {
+      if (f.type === 'select') {
+        const options = (f.options || [])
+          .map(
+            (opt) =>
+              `<option value="${escapeHtml(opt.value)}"${opt.value === f.value ? ' selected' : ''}>${escapeHtml(opt.label)}</option>`
+          )
+          .join('');
+        return `<div class="field"><label for="edit-${f.name}">${escapeHtml(f.label)}</label>
+          <select id="edit-${f.name}" name="${escapeHtml(f.name)}">${options}</select></div>`;
+      }
+      return `<div class="field"><label for="edit-${f.name}">${escapeHtml(f.label)}</label>
+        <input id="edit-${f.name}" name="${escapeHtml(f.name)}" type="${f.type || 'text'}" value="${escapeHtml(f.value || '')}"></div>`;
+    })
     .join('');
   const dialog = $('edit-dialog');
   const form = $('edit-form');
@@ -955,6 +999,13 @@ function bind() {
       await refresh();
     });
   });
+  $('ded-filter').addEventListener('change', () => {
+    state.deductionFilter = $('ded-filter').value || 'all';
+    renderDeductions();
+  });
+  $('deduction-filter-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+  });
   $('deduction-add-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     await api(`/api/years/${state.year}/deductions`, {
@@ -1049,6 +1100,19 @@ function bind() {
           'Edit deduction',
           [
             { name: 'date', label: 'Date', type: 'date', value: row.date },
+            {
+              name: 'category',
+              label: 'Category',
+              type: 'select',
+              value: row.category,
+              options: [
+                { value: 'mortgage_interest', label: 'Mortgage interest' },
+                { value: 'property_tax', label: 'Property tax' },
+                { value: 'sales_tax', label: 'Sales tax' },
+                { value: 'charitable', label: 'Charitable / Tithing' },
+                { value: 'other', label: 'Other' },
+              ],
+            },
             { name: 'amount', label: 'Amount', value: centsInput(row.amountCents) },
             { name: 'note', label: 'Note', value: row.note || '' },
           ],
@@ -1058,7 +1122,7 @@ function bind() {
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 date: data.date,
-                category: row.category,
+                category: data.category,
                 amountCents: parseMoneyToCents(data.amount),
                 note: data.note,
               }),

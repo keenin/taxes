@@ -125,11 +125,32 @@ function waPfmlTax(grossCents, config, pfmlRate) {
   return applyRate(taxable, rate);
 }
 
+function charitableDeduction({ charitablePaidCents, agiCents, config }) {
+  const paid = clampNonNegative(charitablePaidCents || 0);
+  const agi = clampNonNegative(agiCents || 0);
+  const floorRate = toBigInt(config.charitableAgiFloorRate || 0);
+  const capRate = toBigInt(config.charitableAgiCapRate || 0);
+  const floor = applyRate(agi, floorRate);
+  const cap = applyRate(agi, capRate);
+  const afterFloor = clampNonNegative(paid - floor);
+  const allowed = minBig(afterFloor, cap);
+  return {
+    charitablePaidCents: paid,
+    charitableFloorCents: floor,
+    charitableCapCents: cap,
+    charitableAllowedCents: allowed,
+    charitableAgiFloorRate: floorRate,
+    charitableAgiCapRate: capRate,
+    charitableCapApplied: afterFloor > cap,
+  };
+}
+
 function itemizedDeduction({
   mortgageInterestCents,
   propertyTaxCents,
   salesTaxCents,
   otherDeductionsCents,
+  charitableAllowedCents,
   magiCents,
   config,
 }) {
@@ -137,7 +158,10 @@ function itemizedDeduction({
   const saltPaid = clampNonNegative(propertyTaxCents) + clampNonNegative(salesTaxCents);
   const saltAllowed = minBig(saltCap, saltPaid);
   const total =
-    clampNonNegative(mortgageInterestCents) + saltAllowed + clampNonNegative(otherDeductionsCents);
+    clampNonNegative(mortgageInterestCents) +
+    saltAllowed +
+    clampNonNegative(otherDeductionsCents) +
+    clampNonNegative(charitableAllowedCents || 0);
   return {
     saltCapCents: saltCap,
     saltPaidCents: saltPaid,
@@ -438,24 +462,32 @@ function computeYearPicture(input) {
   let mortgage = 0n;
   let propertyTax = 0n;
   let salesTaxLogged = 0n;
+  let charitablePaid = 0n;
   let otherDed = 0n;
   for (const d of deductions) {
     const amount = toBigInt(d.amountCents || 0);
     if (d.category === 'mortgage_interest') mortgage += amount;
     else if (d.category === 'property_tax') propertyTax += amount;
     else if (d.category === 'sales_tax') salesTaxLogged += amount;
+    else if (d.category === 'charitable') charitablePaid += amount;
     else otherDed += amount;
   }
   const salesTaxTable = toBigInt(
     yearSettings.salesTaxTableCents ?? config.salesTaxTableCents
   );
   const salesTaxUsed = yearSettings.useSalesTaxTable ? salesTaxTable : salesTaxLogged;
+  const charitable = charitableDeduction({
+    charitablePaidCents: charitablePaid,
+    agiCents: agi,
+    config,
+  });
 
   const itemized = itemizedDeduction({
     mortgageInterestCents: mortgage,
     propertyTaxCents: propertyTax,
     salesTaxCents: salesTaxUsed,
     otherDeductionsCents: otherDed,
+    charitableAllowedCents: charitable.charitableAllowedCents,
     magiCents: magi,
     config,
   });
@@ -570,6 +602,13 @@ function computeYearPicture(input) {
     saltCapCents: itemized.saltCapCents,
     saltPaidCents: itemized.saltPaidCents,
     saltAllowedCents: itemized.saltAllowedCents,
+    charitablePaidCents: charitable.charitablePaidCents,
+    charitableFloorCents: charitable.charitableFloorCents,
+    charitableCapCents: charitable.charitableCapCents,
+    charitableAllowedCents: charitable.charitableAllowedCents,
+    charitableAgiFloorRate: charitable.charitableAgiFloorRate,
+    charitableAgiCapRate: charitable.charitableAgiCapRate,
+    charitableCapApplied: charitable.charitableCapApplied,
     itemizedCents: deduction.itemizedCents,
     estimatedDeductionCents: deduction.estimatedDeductionCents,
     standardDeductionCents: deduction.standardDeductionCents,
@@ -624,6 +663,13 @@ function computeYearPicture(input) {
       saltPaidCents: itemized.saltPaidCents,
       saltCapCents: itemized.saltCapCents,
       saltAllowedCents: itemized.saltAllowedCents,
+      charitablePaidCents: charitable.charitablePaidCents,
+      charitableFloorCents: charitable.charitableFloorCents,
+      charitableCapCents: charitable.charitableCapCents,
+      charitableAllowedCents: charitable.charitableAllowedCents,
+      charitableAgiFloorRate: charitable.charitableAgiFloorRate,
+      charitableAgiCapRate: charitable.charitableAgiCapRate,
+      charitableCapApplied: charitable.charitableCapApplied,
       otherItemizedCents: otherDed,
       itemizedCents: deduction.itemizedCents,
       estimatedDeductionCents: deduction.estimatedDeductionCents,
@@ -716,6 +762,7 @@ module.exports = {
   socialSecurityTax,
   waCaresTax,
   waPfmlTax,
+  charitableDeduction,
   itemizedDeduction,
   effectiveDeduction,
   recommendedSetAside,

@@ -218,6 +218,7 @@
           <label><input type="radio" name="sales-source" id="sales-table" value="table"> IRS WA sales-tax table</label>
           <label><input type="radio" name="sales-source" id="sales-logged" value="logged"> Logged sales-tax receipts</label>
         </fieldset>
+        <div id="charitable-summary" class="charitable-summary" aria-live="polite"></div>
         <form id="deduction-add-form" class="inline-form">
           <div class="field">
             <label for="ded-date">Date</label>
@@ -229,6 +230,7 @@
               <option value="mortgage_interest">Mortgage interest</option>
               <option value="property_tax">Property tax</option>
               <option value="sales_tax">Sales tax</option>
+              <option value="charitable">Charitable / Tithing</option>
               <option value="other">Other</option>
             </select>
           </div>
@@ -242,6 +244,21 @@
           </div>
           <button type="submit">Add</button>
         </form>
+        <search>
+          <form id="deduction-filter-form" class="inline-form deduction-filter">
+            <div class="field">
+              <label for="ded-filter">Filter by category</label>
+              <select id="ded-filter" name="category">
+                <option value="all">All categories</option>
+                <option value="mortgage_interest">Mortgage interest</option>
+                <option value="property_tax">Property tax</option>
+                <option value="sales_tax">Sales tax</option>
+                <option value="charitable">Charitable / Tithing</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+          </form>
+        </search>
         <div class="table-wrap">
           <table id="deductions-table">
             <thead>
@@ -323,7 +340,7 @@
   </main>
 
   <footer class="footer">
-    <span id="footer-version">Version 0.3.0</span>
+    <span id="footer-version">Version 0.4.0</span>
   </footer>
 
   <dialog id="settings-dialog" aria-labelledby="settings-title">
@@ -381,7 +398,7 @@
         <label for="import-xml">SpreadsheetML XML import (.xml)</label>
         <input id="import-xml" type="file" accept=".xml,text/xml,application/xml">
       </div>
-      <p id="settings-version" class="hint">Version 0.3.0</p>
+      <p id="settings-version" class="hint">Version 0.4.0</p>
     </form>
   </dialog>
 
