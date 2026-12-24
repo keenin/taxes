@@ -8,6 +8,7 @@ const {
   incomeTaxOnTaxable,
   recommendedSetAside,
   effectiveSaltCap,
+  charitableDeduction,
   itemizedDeduction,
   effectiveDeduction,
   qualifiedOvertimePremium,
@@ -121,6 +122,19 @@ describe('deductions and SALT phase-down', () => {
     assert.equal(itemized.itemizedCents, 1324600n);
   });
 
+  it('adds the allowed charitable amount into the itemized total', () => {
+    const itemized = itemizedDeduction({
+      mortgageInterestCents: 800000n,
+      propertyTaxCents: 300000n,
+      salesTaxCents: 174600n,
+      otherDeductionsCents: 50000n,
+      charitableAllowedCents: 1400000n,
+      magiCents: 12000000n,
+      config: y2026,
+    });
+    assert.equal(itemized.itemizedCents, 2724600n);
+  });
+
   it('returns logged, estimated, and standard deductions separately', () => {
     const result = effectiveDeduction({
       itemizedCents: 1000000n,
@@ -131,6 +145,71 @@ describe('deductions and SALT phase-down', () => {
     assert.equal(result.itemizedCents, 1000000n);
     assert.equal(result.estimatedDeductionCents, 1800000n);
     assert.equal(result.standardDeductionCents, 1610000n);
+  });
+});
+
+describe('charitable / tithing AGI floor and cash cap', () => {
+  it('allows nothing when no charitable contributions are logged', () => {
+    const result = charitableDeduction({
+      charitablePaidCents: 0n,
+      agiCents: 20000000n,
+      config: y2026,
+    });
+    assert.equal(result.charitablePaidCents, 0n);
+    assert.equal(result.charitableFloorCents, 100000n);
+    assert.equal(result.charitableCapCents, 12000000n);
+    assert.equal(result.charitableAllowedCents, 0n);
+    assert.equal(result.charitableAgiFloorRate, 500n);
+    assert.equal(result.charitableCapApplied, false);
+  });
+
+  it('allows nothing when charitable paid is at or below the 0.5% AGI floor', () => {
+    const atFloor = charitableDeduction({
+      charitablePaidCents: 100000n,
+      agiCents: 20000000n,
+      config: y2026,
+    });
+    assert.equal(atFloor.charitableAllowedCents, 0n);
+    const belowFloor = charitableDeduction({
+      charitablePaidCents: 50000n,
+      agiCents: 20000000n,
+      config: y2026,
+    });
+    assert.equal(belowFloor.charitableAllowedCents, 0n);
+  });
+
+  it('allows contributions above the 0.5% AGI floor', () => {
+    const result = charitableDeduction({
+      charitablePaidCents: 1500000n,
+      agiCents: 20000000n,
+      config: y2026,
+    });
+    assert.equal(result.charitableFloorCents, 100000n);
+    assert.equal(result.charitableAllowedCents, 1400000n);
+    assert.equal(result.charitableCapApplied, false);
+  });
+
+  it('caps allowed charitable contributions at 60% of AGI', () => {
+    const result = charitableDeduction({
+      charitablePaidCents: 13000000n,
+      agiCents: 20000000n,
+      config: y2026,
+    });
+    assert.equal(result.charitableFloorCents, 100000n);
+    assert.equal(result.charitableCapCents, 12000000n);
+    assert.equal(result.charitableAllowedCents, 12000000n);
+    assert.equal(result.charitableCapApplied, true);
+  });
+
+  it('uses 2027 charitable floor and cap rates', () => {
+    assert.equal(y2027.charitableAgiFloorRate, 500);
+    assert.equal(y2027.charitableAgiCapRate, 60000);
+    const result = charitableDeduction({
+      charitablePaidCents: 1500000n,
+      agiCents: 20000000n,
+      config: y2027,
+    });
+    assert.equal(result.charitableAllowedCents, 1400000n);
   });
 });
 
@@ -541,6 +620,8 @@ describe('1040 breakdown', () => {
     assert.equal(f.saltPaidCents, 324600n);
     assert.equal(f.saltAllowedCents, 324600n);
     assert.equal(f.otherItemizedCents, 25000n);
+    assert.equal(f.charitablePaidCents, 0n);
+    assert.equal(f.charitableAllowedCents, 0n);
     assert.equal(f.itemizedCents, 549600n);
     assert.equal(f.standardDeductionCents, 1610000n);
     assert.equal(f.deductionUsedCents, 1610000n);
@@ -619,5 +700,50 @@ describe('1040 breakdown', () => {
     const sums = sliceTaxSum(f.bracketSlices);
     assert.equal(sums.total, f.incomeTaxBeforeCreditsCents);
     assert.equal(sums.taxed, f.taxableIncomeCents);
+  });
+
+  it('includes allowed charitable contributions in YTD and Projected Schedule A totals', () => {
+    const paychecks = [
+      paycheck({
+        adviceDate: '2026-01-16',
+        grossCents: 20000000,
+        fedTaxableCents: 20000000,
+        fedWithheldCents: 3000000,
+      }),
+    ];
+    const deductions = [{ category: 'charitable', amountCents: 1500000 }];
+    const ytd = computeYearPicture({
+      config: y2026,
+      mode: 'ytd',
+      paychecks,
+      deductions,
+      otherItems: [],
+      quarterly: [],
+      yearSettings: yearSettings({ payPeriodsPerYear: 2, useSalesTaxTable: false }),
+      asOfDate: '2026-12-23',
+    });
+    const projected = computeYearPicture({
+      config: y2026,
+      mode: 'projected',
+      paychecks,
+      deductions,
+      otherItems: [],
+      quarterly: [],
+      yearSettings: yearSettings({ payPeriodsPerYear: 2, useSalesTaxTable: false }),
+      asOfDate: '2026-12-23',
+    });
+    assert.equal(ytd.agiCents, 20000000n);
+    assert.equal(ytd.charitablePaidCents, 1500000n);
+    assert.equal(ytd.charitableFloorCents, 100000n);
+    assert.equal(ytd.charitableAllowedCents, 1400000n);
+    assert.equal(ytd.itemizedCents, 1400000n);
+    assert.equal(ytd.form1040.charitableAllowedCents, 1400000n);
+    assert.equal(ytd.form1040.itemizedCents, 1400000n);
+    assert.equal(projected.agiCents, 40000000n);
+    assert.equal(projected.charitableFloorCents, 200000n);
+    assert.equal(projected.charitableAllowedCents, 1300000n);
+    assert.equal(projected.itemizedCents, 1300000n);
+    assert.equal(projected.form1040.charitableFloorCents, 200000n);
+    assert.equal(projected.form1040.charitableAllowedCents, 1300000n);
   });
 });

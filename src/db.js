@@ -5,6 +5,14 @@ const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const { resolveTaxYearConfig, listConfiguredYears } = require('./tax-config');
 
+const DEDUCTION_CATEGORIES = [
+  'mortgage_interest',
+  'property_tax',
+  'sales_tax',
+  'charitable',
+  'other',
+];
+
 const MIGRATIONS = [
   {
     id: 1,
@@ -154,16 +162,22 @@ function priorYearItemizedTotal(db, year) {
   let mortgage = 0;
   let propertyTax = 0;
   let salesLogged = 0;
+  let charitable = 0;
   let other = 0;
   for (const row of rows) {
     if (row.category === 'mortgage_interest') mortgage += row.amount_cents;
     else if (row.category === 'property_tax') propertyTax += row.amount_cents;
     else if (row.category === 'sales_tax') salesLogged += row.amount_cents;
+    else if (row.category === 'charitable') charitable += row.amount_cents;
     else other += row.amount_cents;
   }
   const sales = yearRow.use_sales_tax_table ? yearRow.sales_tax_table_cents : salesLogged;
-  // Prefill uses logged itemized components; SALT cap applied later by the engine.
-  return mortgage + propertyTax + sales + other;
+  // Prefill uses logged itemized components; SALT cap and charitable floor applied later by the engine.
+  return mortgage + propertyTax + sales + charitable + other;
+}
+
+function isDeductionCategory(category) {
+  return DEDUCTION_CATEGORIES.includes(category);
 }
 
 function ensureQuarterlyRows(db, year) {
@@ -649,6 +663,8 @@ function importAll(db, payload) {
 }
 
 module.exports = {
+  DEDUCTION_CATEGORIES,
+  isDeductionCategory,
   openDatabase,
   migrate,
   createTaxYear,

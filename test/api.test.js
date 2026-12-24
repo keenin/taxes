@@ -30,7 +30,7 @@ describe('HTTP API', () => {
     const res = await fetch(`${base}/health`);
     assert.equal(res.status, 200);
     const body = await res.json();
-    assert.deepEqual(body, { status: 'ok', version: '0.3.0' });
+    assert.deepEqual(body, { status: 'ok', version: '0.4.0' });
   });
 
   it('serves the main page', async () => {
@@ -38,7 +38,8 @@ describe('HTTP API', () => {
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.match(html, /Drop Pay Stub PDF/);
-    assert.match(html, /Version 0.3.0/);
+    assert.match(html, /Version 0.4.0/);
+    assert.match(html, /Charitable \/ Tithing/);
     assert.match(html, /1040 Breakdown/);
     assert.match(html, /id="form1040-breakdown"/);
     assert.match(html, /Total Taxable Income/);
@@ -393,5 +394,96 @@ describe('HTTP API', () => {
       projected1040.totalFederalLiabilityCents,
       projected1040.incomeTaxCents + projected1040.additionalMedicareTaxCents
     );
+  });
+
+  it('round-trips charitable deductions and applies the AGI floor in YTD and Projected', async () => {
+    const paycheck = await fetch(`${base}/api/years/2028/paychecks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        adviceDate: '2028-01-15',
+        fedTaxableCents: 20000000,
+        fedWithheldCents: 3000000,
+        grossCents: 20000000,
+        savedCents: 0,
+      }),
+    });
+    assert.equal(paycheck.status, 201);
+
+    const settings = await fetch(`${base}/api/years/2028`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ payPeriodsPerYear: 2, useSalesTaxTable: false }),
+    });
+    assert.equal(settings.status, 200);
+
+    const created = await fetch(`${base}/api/years/2028/deductions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        date: '2028-02-01',
+        category: 'charitable',
+        amountCents: 1500000,
+        note: 'synthetic tithing',
+      }),
+    });
+    assert.equal(created.status, 201);
+    const saved = await created.json();
+    assert.equal(saved.category, 'charitable');
+    assert.equal(saved.amountCents, 1500000);
+
+    const edited = await fetch(`${base}/api/deductions/${saved.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        date: '2028-02-02',
+        category: 'charitable',
+        amountCents: 1500000,
+        note: 'synthetic tithing edited',
+      }),
+    });
+    assert.equal(edited.status, 200);
+    const editedBody = await edited.json();
+    assert.equal(editedBody.category, 'charitable');
+    assert.equal(editedBody.note, 'synthetic tithing edited');
+
+    const ytdRes = await fetch(`${base}/api/years/2028?mode=ytd`);
+    const ytd = await ytdRes.json();
+    assert.equal(ytd.deductions.length, 1);
+    assert.equal(ytd.deductions[0].category, 'charitable');
+    assert.equal(ytd.picture.agiCents, 20000000);
+    assert.equal(ytd.picture.charitablePaidCents, 1500000);
+    assert.equal(ytd.picture.charitableFloorCents, 100000);
+    assert.equal(ytd.picture.charitableCapCents, 12000000);
+    assert.equal(ytd.picture.charitableAllowedCents, 1400000);
+    assert.equal(ytd.picture.charitableAgiFloorRate, 500);
+    assert.equal(ytd.picture.itemizedCents, 1400000);
+    assert.equal(ytd.picture.form1040.charitablePaidCents, 1500000);
+    assert.equal(ytd.picture.form1040.charitableFloorCents, 100000);
+    assert.equal(ytd.picture.form1040.charitableAllowedCents, 1400000);
+    assert.equal(ytd.picture.form1040.itemizedCents, 1400000);
+
+    const projectedRes = await fetch(`${base}/api/years/2028?mode=projected`);
+    const projected = await projectedRes.json();
+    assert.equal(projected.picture.mode, 'projected');
+    assert.equal(projected.picture.agiCents, 40000000);
+    assert.equal(projected.picture.charitablePaidCents, 1500000);
+    assert.equal(projected.picture.charitableFloorCents, 200000);
+    assert.equal(projected.picture.charitableCapCents, 24000000);
+    assert.equal(projected.picture.charitableAllowedCents, 1300000);
+    assert.equal(projected.picture.itemizedCents, 1300000);
+    assert.equal(projected.picture.form1040.charitableAllowedCents, 1300000);
+    assert.equal(projected.picture.form1040.itemizedCents, 1300000);
+
+    const rejected = await fetch(`${base}/api/years/2028/deductions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        date: '2028-02-03',
+        category: 'not_a_category',
+        amountCents: 100,
+      }),
+    });
+    assert.equal(rejected.status, 400);
   });
 });

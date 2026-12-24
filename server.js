@@ -396,6 +396,10 @@ async function handleApi(db, req, res, url, dataDir) {
 
     if (method === 'POST' && rest === 'deductions') {
       const body = parseJsonBody(await readBody(req));
+      if (!dbApi.isDeductionCategory(body.category)) {
+        sendJson(res, 400, { error: 'category must be a supported deduction category' });
+        return;
+      }
       const saved = dbApi.insertDeduction(db, year, {
         date: body.date,
         category: body.category,
@@ -464,6 +468,10 @@ async function handleApi(db, req, res, url, dataDir) {
     const id = Number(deductionMatch[1]);
     if (method === 'PUT') {
       const body = parseJsonBody(await readBody(req));
+      if (body.category !== undefined && !dbApi.isDeductionCategory(body.category)) {
+        sendJson(res, 400, { error: 'category must be a supported deduction category' });
+        return;
+      }
       sendJson(
         res,
         200,

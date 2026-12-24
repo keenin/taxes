@@ -96,4 +96,32 @@ describe('JSON export/import and SpreadsheetML import', () => {
     assert.equal(imported.deductions[0].category, 'property_tax');
     assert.equal(imported.deductions[0].amountCents, 120000);
   });
+
+  it('imports SpreadsheetML charitable and tithing deduction rows', () => {
+    const xml = `<?xml version="1.0"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+ <Worksheet ss:Name="Deductions">
+  <Table>
+   <Row>
+    <Cell><Data ss:Type="String">Date</Data></Cell>
+    <Cell><Data ss:Type="String">Category</Data></Cell>
+    <Cell><Data ss:Type="String">Amount</Data></Cell>
+    <Cell><Data ss:Type="String">Note</Data></Cell>
+   </Row>
+   <Row>
+    <Cell><Data ss:Type="String">03/01/2026</Data></Cell>
+    <Cell><Data ss:Type="String">Charitable / Tithing</Data></Cell>
+    <Cell><Data ss:Type="String">1,500.00</Data></Cell>
+    <Cell><Data ss:Type="String">synthetic gift</Data></Cell>
+   </Row>
+  </Table>
+ </Worksheet>
+</Workbook>`;
+    const imported = importSpreadsheetRows(xml);
+    assert.equal(imported.deductions.length, 1);
+    assert.equal(imported.deductions[0].category, 'charitable');
+    assert.equal(imported.deductions[0].amountCents, 150000);
+  });
 });

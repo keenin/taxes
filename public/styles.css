@@ -320,6 +320,29 @@ th { color: var(--muted); font-weight: 600; }
 .compare-item.active { border-color: var(--accent); background: #f3faf7; }
 
 .sales-toggle { border: 0; padding: 0; margin: 0 0 1rem; display: grid; gap: 0.35rem; }
+.sales-toggle label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.sales-toggle input {
+  width: 1.25rem;
+  min-height: 1.25rem;
+  flex: 0 0 auto;
+}
+
+.charitable-summary {
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  padding: 0.8rem;
+  margin: 0 0 1rem;
+  min-width: 0;
+}
+.charitable-summary h3 {
+  margin: 0 0 0.6rem;
+  font-size: 1.05em;
+}
+.deduction-filter { margin: 0 0 0.75rem; }
 
 .form1040 {
   display: grid;
@@ -439,4 +462,71 @@ dialog::backdrop { background: rgba(31, 26, 23, 0.45); }
 @media (max-width: 40rem) {
   .compare-bar { grid-template-columns: 1fr; }
   .topbar-controls { width: 100%; }
+}
+
+@media (max-width: 48rem) {
+  #view-deductions .table-wrap { overflow: visible; }
+  #deductions-table, #deductions-table tbody, #deductions-table tr, #deductions-table td,
+  #other-table, #other-table tbody, #other-table tr, #other-table td {
+    display: block;
+    width: 100%;
+  }
+  #deductions-table thead, #other-table thead { display: none; }
+  #deductions-table tr, #other-table tr {
+    border: 1px solid var(--line);
+    border-radius: 0.7rem;
+    padding: 0.45rem 0.6rem;
+    margin-bottom: 0.6rem;
+  }
+  #deductions-table td, #other-table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    border-bottom: 0;
+    padding: 0.3rem 0;
+    white-space: normal;
+    min-width: 0;
+  }
+  #deductions-table td::before, #other-table td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-weight: 600;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+  #deductions-table td[data-label="Actions"],
+  #other-table td[data-label="Actions"] {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  #view-form1040 .table-wrap { overflow: visible; }
+  #form1040-brackets, #form1040-brackets tbody, #form1040-brackets tfoot,
+  #form1040-brackets tr, #form1040-brackets td, #form1040-brackets th {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    white-space: normal;
+  }
+  #form1040-brackets thead { display: none; }
+  #form1040-brackets tr {
+    border: 1px solid var(--line);
+    border-radius: 0.7rem;
+    padding: 0.45rem 0.6rem;
+    margin-bottom: 0.6rem;
+  }
+  #form1040-brackets td, #form1040-brackets tfoot th {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.1rem;
+    border-bottom: 0;
+    padding: 0.3rem 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  #form1040-brackets td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-weight: 600;
+  }
 }
